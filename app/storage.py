@@ -98,6 +98,28 @@ class Storage:
                 )
             return len(rows)
 
+    def delete_all_agents_once(self) -> int:
+        """Delete all existing agents and their private state once, without wiping future agents on restarts."""
+        with self._connect() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS maintenance_flags (
+                    flag TEXT PRIMARY KEY,
+                    applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            if db.execute(
+                "SELECT 1 FROM maintenance_flags WHERE flag='all_agents_deleted_v1'"
+            ).fetchone():
+                return 0
+            count = db.execute("SELECT COUNT(*) FROM agents").fetchone()[0]
+            db.execute("DELETE FROM agents")
+            db.execute("DELETE FROM agent_memories")
+            db.execute("DELETE FROM pending_agents")
+            db.execute(
+                "INSERT INTO maintenance_flags(flag) VALUES('all_agents_deleted_v1')"
+            )
+            return int(count)
+
     def seed_agents(self, agents: list[Any]) -> None:
         with self._connect() as db:
             for agent in agents:
