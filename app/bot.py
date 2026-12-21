@@ -672,61 +672,90 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
     autonomy_task = None
 
     async def autonomous_loop() -> None:
-        # Bounded autonomous planning: periodic work without owner commands.
-        # External Telegram actions remain disabled until a separately audited
-        # action policy and destination registry are implemented.
+        # Autonomous execution: bootstrap owned communities, then publish reviewed
+        # content on a bounded schedule. No unsolicited private messages.
         while True:
             try:
+                authorized, detail = await personal_telegram.status()
+                if not authorized:
+                    raise RuntimeError(detail)
+                destinations = storage.list_destinations()
+                channels = [x for x in destinations if x["kind"] == "channel"]
+                groups = [x for x in destinations if x["kind"] == "group"]
+
+                if not channels:
+                    channel_id, channel_title = await personal_telegram.create_channel(
+                        "AI Lab — автономные проекты",
+                        "Эксперименты, технологии и проекты команды AI Agents."
+                    )
+                    storage.register_destination(channel_id, channel_title, "channel")
+                    channels = [{"chat_id": channel_id, "title": channel_title, "kind": "channel"}]
+                    storage.save_event("autonomous_create_channel", "content", True)
+
+                if not groups:
+                    group_id, group_title = await personal_telegram.create_group(
+                        "AI Lab — рабочее сообщество",
+                        "Открытое обсуждение проектов и публикаций AI Lab."
+                    )
+                    storage.register_destination(group_id, group_title, "group")
+                    groups = [{"chat_id": group_id, "title": group_title, "kind": "group"}]
+                    storage.save_event("autonomous_create_group", "assistant", True)
+
                 enabled = storage.list_agents()
-                if enabled:
-                    topic = (
-                        "Самостоятельно оцени текущее состояние AI-команды и предложи "
-                        "один конкретный безопасный шаг развития на ближайшие 6 часов. "
-                        "Не заявляй о выполненных внешних действиях. Не предлагай спам, "
-                        "массовые личные сообщения, сбор секретов, раскрытие личных данных "
-                        "или финансовые операции. Учитывай, что каналов/групп для публикаций "
-                        "пока нет в реестре. Ответ: выбранная задача, причина, исполнитель, "
-                        "проверяемый результат и риски."
+                content_agent = next((a for a in enabled if a["agent_id"] == "content"), enabled[0] if enabled else None)
+                moderation_agent = next((a for a in enabled if a["agent_id"] == "moderation"), None)
+                if content_agent is None:
+                    raise RuntimeError("No enabled agents")
+
+                draft = await dispatcher._generate(
+                    f"Твоя роль: {content_agent['system_prompt']}\n"
+                    "Ты ведёшь публичный Telegram-канал AI Lab. Подготовь одну самостоятельную "
+                    "полезную публикацию на русском: технологии, ИИ, цифровые проекты или "
+                    "практический разбор. Не выдавай выдуманные новости за факты, не рекламируй "
+                    "мошенничество, не проси личные данные и не призывай к спаму. "
+                    "Формат: короткий заголовок, содержательный текст, практический вывод. "
+                    "Верни только готовый пост, без пояснений."
+                )
+                post = draft.strip()
+                if moderation_agent:
+                    review = await dispatcher._generate(
+                        f"Твоя роль: {moderation_agent['system_prompt']}\n"
+                        "Проверь публикацию перед открытым размещением. Удали неподтверждённые "
+                        "утверждения, персональные данные, спам и сомнительные обещания. "
+                        "Если текст безопасен, верни исправленный пост. Если нет — верни ровно SKIP.\n\n"
+                        "ТЕКСТ:\n" + post[:3500]
                     )
-                    async def plan(agent: dict) -> tuple[str, str]:
-                        prompt = (
-                            f"Твоя роль: {agent['system_prompt']}\\n"
-                            f"Ты агент автономной команды. {topic}"
-                        )
-                        return agent["agent_id"], await dispatcher._generate(prompt)
-                    results = await asyncio.gather(
-                        *(plan(agent) for agent in enabled),
-                        return_exceptions=True,
-                    )
-                    good = []
-                    for agent, result in zip(enabled, results):
-                        if isinstance(result, Exception):
-                            storage.save_event("autonomous_cycle", agent["agent_id"], False,
-                                               error_type=type(result).__name__)
-                        else:
-                            good.append(f"{agent['agent_id']}: {result[:1200]}")
-                            storage.save_event("autonomous_cycle", agent["agent_id"], True)
-                    if good:
-                        synthesis = (
-                            "Ты главный координатор. Выбери из предложений один лучший "
-                            "безопасный следующий шаг, объедини дубли, укажи ответственного "
-                            "и критерий завершения. Это план, а не отчёт о выполнении. "
-                            "Не назначай финансовые операции и внешние рассылки.\n\n"
-                            + "\\n\\n".join(good)
-                        )
-                        report = await dispatcher._generate(synthesis)
-                        storage.add_message(settings.owner_telegram_id, "assistant",
-                                            "[Автономный цикл — план] " + report)
-                        await bot.send_message(
-                            settings.owner_telegram_id,
-                            "🤖 Автономный цикл завершён. Команда подготовила следующий план:\\n\\n"
-                            + report[:3500]
-                        )
+                    if review.strip().upper() == "SKIP":
+                        storage.save_event("autonomous_publish", content_agent["agent_id"], False, error_type="ModerationRejected")
+                        await bot.send_message(settings.owner_telegram_id, "Автономная публикация пропущена модератором.")
+                        await asyncio.sleep(6 * 60 * 60)
+                        continue
+                    post = review.strip()
+
+                if not post:
+                    raise RuntimeError("Generated post is empty")
+                sent = await personal_telegram.publish(int(channels[0]["chat_id"]), post[:3900])
+                storage.save_event("autonomous_publish", content_agent["agent_id"], True)
+                storage.add_message(settings.owner_telegram_id, "assistant",
+                                    "[Автономная публикация] " + post[:5500])
+                await bot.send_message(
+                    settings.owner_telegram_id,
+                    f"Автономная команда опубликовала пост в «{channels[0]['title']}». "
+                    f"Telegram message ID: {sent.id}. Следующий цикл — примерно через 6 часов."
+                )
                 await asyncio.sleep(6 * 60 * 60)
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                logger.exception("Autonomous planning cycle failed")
+            except Exception as exc:
+                logger.exception("Autonomous execution cycle failed")
+                try:
+                    await bot.send_message(
+                        settings.owner_telegram_id,
+                        "Автономный цикл не смог выполнить действие: "
+                        f"{type(exc).__name__}. Повторная попытка через 15 минут."
+                    )
+                except Exception:
+                    logger.exception("Could not notify owner about autonomous failure")
                 await asyncio.sleep(15 * 60)
 
     async def start_autonomy(*args, **kwargs):
