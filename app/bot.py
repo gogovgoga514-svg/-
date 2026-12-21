@@ -28,6 +28,9 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
 
     @router.message(CommandStart())
     async def start(message: Message) -> None:
+        if not is_owner(message):
+            await message.answer("Этот бот доступен только своему владельцу.")
+            return
         await message.answer(
             "Привет! Я система Telegram AI Agents.\n\n"
             "Обычное сообщение — ответ главного диспетчера.\n"
@@ -40,6 +43,9 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
 
     @router.message(Command("agents"))
     async def agents(message: Message) -> None:
+        if not is_owner(message):
+            await message.answer("Этот бот доступен только своему владельцу.")
+            return
         active = storage.list_agents()
         lines = ["Активные агенты:"]
         lines.extend(f"• {a['agent_id']} — {a['name']}: {a['description']}" for a in active)
@@ -97,6 +103,9 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
 
     @router.message()
     async def handle_message(message: Message) -> None:
+        if not is_owner(message):
+            await message.answer("Этот бот доступен только своему владельцу.")
+            return
         if not message.from_user or not message.text:
             await message.answer("Пока я обрабатываю только текстовые сообщения.")
             return
