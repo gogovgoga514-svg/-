@@ -111,6 +111,46 @@ class Storage:
                 (event_type, agent_id, 1 if success else 0, max(0, duration_ms), error_type),
             )
 
+    def autonomy_summary(self) -> dict[str, Any]:
+        """Return persisted autonomous-work health, independent of in-memory task state."""
+        with self._connect() as db:
+            totals = db.execute("""
+                SELECT COUNT(*) AS total,
+                       SUM(CASE WHEN success=1 THEN 1 ELSE 0 END) AS successful,
+                       SUM(CASE WHEN success=0 THEN 1 ELSE 0 END) AS failed,
+                       MAX(created_at) AS last_event
+                FROM agent_events
+                WHERE event_type IN ('autonomous_work','autonomous_cycle','peer_review')
+                  AND created_at >= datetime('now','-24 hours')
+            """).fetchone()
+            latest_cycle = db.execute("""
+                SELECT success,duration_ms,error_type,created_at
+                FROM agent_events WHERE event_type='autonomous_cycle'
+                ORDER BY id DESC LIMIT 1
+            """).fetchone()
+            agents = db.execute("""
+                SELECT agent_id, success, error_type, created_at
+                FROM agent_events
+                WHERE event_type='autonomous_work'
+                ORDER BY id DESC LIMIT 30
+            """).fetchall()
+        latest_by_agent = {}
+        for row in agents:
+            if row["agent_id"] not in latest_by_agent:
+                latest_by_agent[row["agent_id"]] = {
+                    "success": bool(row["success"]),
+                    "error_type": row["error_type"],
+                    "created_at": row["created_at"],
+                }
+        return {
+            "last_24h_total": totals["total"] or 0,
+            "last_24h_successful": totals["successful"] or 0,
+            "last_24h_failed": totals["failed"] or 0,
+            "last_event": totals["last_event"],
+            "latest_cycle": dict(latest_cycle) if latest_cycle else None,
+            "agents": latest_by_agent,
+        }
+
     def stats(self) -> dict[str, Any]:
         with self._connect() as db:
             totals = db.execute("""
