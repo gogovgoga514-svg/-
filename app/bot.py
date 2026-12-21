@@ -594,6 +594,92 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
             logger.exception("Message processing failed")
             await status.edit_text("Произошла ошибка при обращении к AI. Попробуй позже.")
 
+    autonomy_task = None
+
+    async def autonomous_loop() -> None:
+        # Bounded autonomous planning: periodic work without owner commands.
+        # External Telegram actions remain disabled until a separately audited
+        # action policy and destination registry are implemented.
+        while True:
+            try:
+                enabled = storage.list_agents()
+                if enabled:
+                    topic = (
+                        "Самостоятельно оцени текущее состояние AI-команды и предложи "
+                        "один конкретный безопасный шаг развития на ближайшие 6 часов. "
+                        "Не заявляй о выполненных внешних действиях. Не предлагай спам, "
+                        "массовые личные сообщения, сбор секретов, раскрытие личных данных "
+                        "или финансовые операции. Учитывай, что каналов/групп для публикаций "
+                        "пока нет в реестре. Ответ: выбранная задача, причина, исполнитель, "
+                        "проверяемый результат и риски."
+                    )
+                    async def plan(agent: dict) -> tuple[str, str]:
+                        prompt = (
+                            f"Твоя роль: {agent['system_prompt']}\\n"
+                            f"Ты агент автономной команды. {topic}"
+                        )
+                        return agent["agent_id"], await dispatcher._generate(prompt)
+                    results = await asyncio.gather(
+                        *(plan(agent) for agent in enabled),
+                        return_exceptions=True,
+                    )
+                    good = []
+                    for agent, result in zip(enabled, results):
+                        if isinstance(result, Exception):
+                            storage.save_event("autonomous_cycle", agent["agent_id"], False,
+                                               error_type=type(result).__name__)
+                        else:
+                            good.append(f"{agent['agent_id']}: {result[:1200]}")
+                            storage.save_event("autonomous_cycle", agent["agent_id"], True)
+                    if good:
+                        synthesis = (
+                            "Ты главный координатор. Выбери из предложений один лучший "
+                            "безопасный следующий шаг, объедини дубли, укажи ответственного "
+                            "и критерий завершения. Это план, а не отчёт о выполнении. "
+                            "Не назначай финансовые операции и внешние рассылки.\n\n"
+                            + "\\n\\n".join(good)
+                        )
+                        report = await dispatcher._generate(synthesis)
+                        storage.add_message(settings.owner_telegram_id, "assistant",
+                                            "[Автономный цикл — план] " + report)
+                        await bot.send_message(
+                            settings.owner_telegram_id,
+                            "🤖 Автономный цикл завершён. Команда подготовила следующий план:\\n\\n"
+                            + report[:3500]
+                        )
+                await asyncio.sleep(6 * 60 * 60)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Autonomous planning cycle failed")
+                await asyncio.sleep(15 * 60)
+
+    async def start_autonomy(*args, **kwargs):
+        nonlocal autonomy_task
+        if autonomy_task is None or autonomy_task.done():
+            autonomy_task = asyncio.create_task(autonomous_loop(), name="autonomous-agents")
+
+    async def stop_autonomy(*args, **kwargs):
+        nonlocal autonomy_task
+        if autonomy_task is not None:
+            autonomy_task.cancel()
+            await asyncio.gather(autonomy_task, return_exceptions=True)
+            autonomy_task = None
+
+    @router.message(Command("autonomy"))
+    async def autonomy_status(message: Message) -> None:
+        if await deny_non_owner(message):
+            return
+        running = autonomy_task is not None and not autonomy_task.done()
+        await message.answer(
+            "Автономный режим: " + ("работает" if running else "остановлен") +
+            "\\nЦикл планирования: каждые 6 часов. Пока команда самостоятельно "
+            "планирует и отправляет отчёты; создание каналов, публикации, переписки "
+            "и финансовые действия не включены в этот этап."
+        )
+
+    dp.startup.register(start_autonomy)
+    dp.shutdown.register(stop_autonomy)
     dp.include_router(router)
     return bot, dp
 
