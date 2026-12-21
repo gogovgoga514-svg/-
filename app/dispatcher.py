@@ -137,6 +137,8 @@ class Dispatcher:
         providers = [
             ("OpenAI", os.getenv("OPENAI_API_KEY", "").strip(),
              os.getenv("OPENAI_MODEL", "gpt-4.1-mini").strip(), "https://api.openai.com/v1"),
+            ("Groq", os.getenv("GROQ_API_KEY", "").strip(),
+             os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip(), "https://api.groq.com/openai/v1"),
             ("DeepSeek", os.getenv("DEEPSEEK_API_KEY", "").strip(),
              os.getenv("DEEPSEEK_MODEL", "deepseek-chat").strip(), "https://api.deepseek.com/v1"),
             ("Qwen", os.getenv("QWEN_API_KEY", "").strip(),
