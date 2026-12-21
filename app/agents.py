@@ -55,7 +55,10 @@ def _extract_json_object(raw: str) -> dict[str, Any]:
     decoder = json.JSONDecoder()
     for index, character in enumerate(cleaned):
         if character == "{":
-            value, _ = decoder.raw_decode(cleaned[index:])
+            try:
+                value, _ = decoder.raw_decode(cleaned[index:])
+            except json.JSONDecodeError:
+                continue
             if isinstance(value, dict):
                 return value
     raise ValueError("Architect response did not contain a JSON object")
