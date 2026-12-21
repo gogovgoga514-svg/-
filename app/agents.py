@@ -49,6 +49,18 @@ BUILTIN_AGENTS = [
 ]
 
 
+def _extract_json_object(raw: str) -> dict[str, Any]:
+    """Parse a JSON object even if the model wraps it in Markdown or a short preamble."""
+    cleaned = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw.strip(), flags=re.I)
+    decoder = json.JSONDecoder()
+    for index, character in enumerate(cleaned):
+        if character == "{":
+            value, _ = decoder.raw_decode(cleaned[index:])
+            if isinstance(value, dict):
+                return value
+    raise ValueError("Architect response did not contain a JSON object")
+
+
 class AgentArchitect:
     """Creates proposals only; it cannot activate or register agents."""
 
@@ -61,7 +73,8 @@ class AgentArchitect:
             "Ты проектировщик AI-агентов. Составь проект нового узкоспециализированного "
             "агента для Telegram. Не предлагай выполнение кода, доступ к секретам, "
             "самостоятельное изменение прав или обход подтверждения владельца. "
-            "Верни только JSON с полями name, description, system_prompt.\n"
+            "Верни только корректный JSON-объект с полями name, description, system_prompt. "
+            "Все три поля должны быть непустыми строками.\n"
             f"Запрос владельца: {request[:1500]}"
         )
         response = await self.client.aio.models.generate_content(
@@ -69,10 +82,9 @@ class AgentArchitect:
             contents=prompt,
         )
         raw = (response.text or "").strip()
-        raw = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw, flags=re.I)
-        data: Any = json.loads(raw)
-        if not isinstance(data, dict):
-            raise ValueError("Architect returned an invalid proposal")
+        if not raw:
+            raise ValueError("Architect returned an empty response")
+        data = _extract_json_object(raw)
         name = str(data.get("name", "")).strip()[:60]
         description = str(data.get("description", "")).strip()[:240]
         system_prompt = str(data.get("system_prompt", "")).strip()[:3000]
