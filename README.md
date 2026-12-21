@@ -1,63 +1,51 @@
 # Telegram AI Agents
 
-A Telegram bot with a central AI dispatcher and a registry of specialist agents, powered by Google Gemini.
+Private Telegram bot with a Gemini-powered dispatcher and specialist agents.
 
-## Current MVP
+## Current features
 
-- Telegram interface built with aiogram 3.
-- Gemini-powered assistant with specialist roles: general assistant, support, content, moderation, and analytics.
-- Lightweight SQLite conversation history.
-- Agent Architect can draft a new agent from a user request.
-- New agents stay **pending** until the Telegram owner explicitly approves them with `/approve_agent`.
-- Secrets are read from environment variables and are never stored in the repository.
-
-## Requirements
-
-- Python 3.11+
-- A Telegram bot token from BotFather.
-- A Google AI Studio API key with Gemini API access.
-
-## Run locally
-
-1. Clone this repository.
-2. Create and activate a virtual environment.
-3. Install dependencies: `pip install -r requirements.txt`.
-4. Copy `.env.example` to `.env`.
-5. Set `TELEGRAM_BOT_TOKEN`, `GEMINI_API_KEY`, and `OWNER_TELEGRAM_ID` in `.env`.
-6. Start the bot: `python main.py`.
-
-The default model is `gemini-3.8-flash`. You can override it with the `GEMINI_MODEL` environment variable if your Gemini API project has access to another supported model.
-
-The owner ID is a numeric Telegram user ID. Only that account can approve or cancel agent drafts.
+- Owner-only Telegram access.
+- Gemini-powered assistant and specialist agents: support, content, moderation, analytics.
+- Automatic keyword-based routing and manual routing with `/use agent_id text`.
+- Agent enable/disable controls.
+- Agent Architect creates proposals; activation requires explicit owner approval.
+- SQLite conversation history, request statistics, and anonymized error-type telemetry.
+- Health, routing, and agent self-test commands.
+- Secrets are read only from environment variables.
 
 ## Telegram commands
 
-- `/start` — introduction and commands.
-- `/agents` — list active agents and pending drafts.
-- `/newagent <description>` — ask Agent Architect to draft an agent.
-- `/approve_agent` — approve the latest pending draft.
-- `/cancel_agent` — discard the latest pending draft.
+- `/start` — command overview.
+- `/agents` — list agents and their enabled state.
+- `/health` — check database access and configured model.
+- `/stats` — request totals, failures, average response duration, and agent usage.
+- `/route text` — preview which agent would receive a request.
+- `/test_agents` — send one short Gemini test prompt per active agent.
+- `/gemini_test` — test Gemini connectivity.
+- `/enable_agent ID` and `/disable_agent ID` — manage specialist agents; the main assistant cannot be disabled.
+- `/newagent description` — draft a new agent.
+- `/approve_agent` — approve the latest proposal.
+- `/cancel_agent` — discard the latest proposal.
+- `/use agent_id text` — explicitly choose an agent.
 
-Send any ordinary message to talk to the dispatcher. You can also begin a message with `/use <agent_id> <message>` to select an agent explicitly.
+Ordinary text messages are routed automatically.
 
-## Safety and limitations
+## Environment variables
 
-This is an initial working foundation, not a production-hardened multi-tenant platform. Keep the bot private while testing. Do not commit `.env`, tokens, API keys, personal data, or database files. Review an agent's purpose before approving it. The MVP does not let an agent execute arbitrary code, call external tools, or change its own permissions.
+- `TELEGRAM_BOT_TOKEN`
+- `GEMINI_API_KEY`
+- `OWNER_TELEGRAM_ID`
+- `GEMINI_MODEL` (optional; current configured model is set in Railway)
+- `DATABASE_PATH` (recommended: `/data/agents.sqlite3`)
 
-## Deployment (Railway)
+## Railway persistence
 
-The repository includes a Dockerfile for Railway or another Docker-capable host.
+Attach a Railway Volume mounted at `/data` and set `DATABASE_PATH=/data/agents.sqlite3`. Without a mounted volume, SQLite data on the container filesystem may be lost on redeploy/restart. The current Railway service must be checked for a mounted volume before treating persistence as guaranteed.
 
-1. Create a Railway account and choose **New Project → Deploy from GitHub repo**.
-2. Connect GitHub and select `gogovgoga514-svg/-`.
-3. Railway detects the Dockerfile and builds the bot.
-4. In the service's **Variables** tab, add:
-   - `TELEGRAM_BOT_TOKEN` — a freshly rotated token from BotFather.
-   - `GEMINI_API_KEY` — your Google AI Studio API key.
-   - `OWNER_TELEGRAM_ID` — the owner's numeric Telegram user ID.
-   - `GEMINI_MODEL` — `gemini-3.8-flash` (or omit it to use the default).
-   - `DATABASE_PATH` — `/data/agents.sqlite3`.
-5. Add a Railway **Volume** mounted at `/data` so SQLite data survives redeploys.
-6. Deploy and inspect the service logs. A successful process should remain running and show no configuration or API errors.
+## Safety
 
-Do not put secrets in GitHub files, commit history, chat messages, or screenshots. Enter them only in Railway's Variables interface.
+- Only the configured owner can use bot commands.
+- Never commit tokens, API keys, database files, or personal data.
+- Agent proposals require owner approval.
+- Agents do not execute arbitrary code or perform external actions.
+- `/test_agents` makes real Gemini API calls and may consume API quota.
