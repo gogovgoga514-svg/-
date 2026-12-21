@@ -54,8 +54,8 @@ class Dispatcher:
         catalog = [{"agent_id": a["agent_id"], "description": a["description"]} for a in agents]
         prompt = (
             "Ты диспетчер мультиагентной системы. Выбери исполнителя по смыслу задачи. "
-            "Верни только JSON: {\\"primary\\": agent_id, \\"collaborators\\": [agent_id], "
-            "\\"complexity\\": \\"low\\" или \\"high\\", \\"reason\\": \\"кратко\\"}. "
+            'Верни только JSON: {"primary": agent_id, "collaborators": [agent_id], '
+            '"complexity": "low" или "high", "reason": "кратко"}. '
             "Выбирай только ID из каталога. Обычно нужен один агент. "
             "Добавляй максимум одного помощника только если задача действительно требует двух разных компетенций. "
             "Для простого запроса complexity=low и collaborators=[]. "
