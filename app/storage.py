@@ -1,5 +1,4 @@
 import json
-import os
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -12,12 +11,13 @@ class Storage:
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database_path)
+        connection = sqlite3.connect(self.database_path, timeout=15)
         connection.row_factory = sqlite3.Row
         return connection
 
     def _init_db(self) -> None:
         with self._connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS messages (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -43,6 +43,19 @@ class Storage:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS agent_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_type TEXT NOT NULL,
+                    agent_id TEXT,
+                    success INTEGER NOT NULL,
+                    duration_ms INTEGER NOT NULL DEFAULT 0,
+                    error_type TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            db.execute("CREATE INDEX IF NOT EXISTS idx_messages_user_id ON messages(user_id, id)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_events_created_at ON agent_events(created_at)")
 
     def seed_agents(self, agents: list[Any]) -> None:
         with self._connect() as db:
@@ -53,12 +66,62 @@ class Storage:
                     (agent.agent_id, agent.name, agent.description, agent.system_prompt),
                 )
 
-    def list_agents(self) -> list[dict[str, Any]]:
+    def list_agents(self, include_disabled: bool = False) -> list[dict[str, Any]]:
+        query = "SELECT * FROM agents"
+        if not include_disabled:
+            query += " WHERE enabled=1"
+        query += " ORDER BY agent_id"
         with self._connect() as db:
-            rows = db.execute(
-                "SELECT * FROM agents WHERE enabled=1 ORDER BY agent_id"
-            ).fetchall()
+            rows = db.execute(query).fetchall()
         return [dict(row) for row in rows]
+
+    def set_agent_enabled(self, agent_id: str, enabled: bool) -> bool:
+        if agent_id == "assistant" and not enabled:
+            raise ValueError("Главного помощника нельзя отключить.")
+        with self._connect() as db:
+            cursor = db.execute(
+                "UPDATE agents SET enabled=? WHERE agent_id=?",
+                (1 if enabled else 0, agent_id),
+            )
+            return cursor.rowcount > 0
+
+    def save_event(
+        self, event_type: str, agent_id: str | None, success: bool,
+        duration_ms: int = 0, error_type: str | None = None,
+    ) -> None:
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO agent_events(event_type,agent_id,success,duration_ms,error_type) "
+                "VALUES(?,?,?,?,?)",
+                (event_type, agent_id, 1 if success else 0, max(0, duration_ms), error_type),
+            )
+
+    def stats(self) -> dict[str, Any]:
+        with self._connect() as db:
+            totals = db.execute("""
+                SELECT COUNT(*) AS total,
+                       SUM(CASE WHEN success=1 THEN 1 ELSE 0 END) AS successful,
+                       SUM(CASE WHEN success=0 THEN 1 ELSE 0 END) AS failed,
+                       AVG(duration_ms) AS avg_duration_ms
+                FROM agent_events
+            """).fetchone()
+            by_agent = db.execute("""
+                SELECT agent_id, COUNT(*) AS total,
+                       SUM(CASE WHEN success=1 THEN 1 ELSE 0 END) AS successful,
+                       SUM(CASE WHEN success=0 THEN 1 ELSE 0 END) AS failed
+                FROM agent_events
+                WHERE event_type='message'
+                GROUP BY agent_id ORDER BY total DESC
+            """).fetchall()
+            messages = db.execute("SELECT COUNT(*) AS total FROM messages").fetchone()["total"]
+        return {
+            "total": totals["total"] or 0,
+            "successful": totals["successful"] or 0,
+            "failed": totals["failed"] or 0,
+            "avg_duration_ms": round(totals["avg_duration_ms"] or 0),
+            "messages": messages,
+            "by_agent": [dict(row) for row in by_agent],
+        }
 
     def save_pending(self, proposal: dict[str, str]) -> int:
         with self._connect() as db:
