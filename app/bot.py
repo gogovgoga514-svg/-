@@ -672,90 +672,91 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
     autonomy_task = None
 
     async def autonomous_loop() -> None:
-        # Autonomous execution: bootstrap owned communities, then publish reviewed
-        # content on a bounded schedule. No unsolicited private messages.
+        # Continuous role-based work cycle. Agents work separately, then review
+        # one another's latest results. External actions remain narrowly bounded.
+        role_tasks = {
+            "strategist": "Изучи состояние команды и предложи один приоритетный шаг развития проекта AI Lab. Сформулируй цель, критерий успеха и кому из коллег передать задачу.",
+            "inventor": "Придумай и проработай одну новую полезную идею для AI Lab или его сообщества. Дай практический первый прототип и оцени сложность.",
+            "communicator": "Проанализируй последние результаты команды и предложи способ сделать сообщество полезнее и дружелюбнее. Подготовь вариант обсуждения или ответа, но никому не пиши лично.",
+            "engineer": "Проведи технический аудит известных функций проекта по доступному контексту. Найди один конкретный риск или улучшение и предложи проверяемый план. Не утверждай, что запускал тесты.",
+            "critic": "Независимо проверь последние планы и результаты коллег. Найди слабые предположения, риски и способ проверить ключевое утверждение."
+        }
+        interval_seconds = 30 * 60
         while True:
             try:
-                authorized, detail = await personal_telegram.status()
-                if not authorized:
-                    raise RuntimeError(detail)
-                destinations = storage.list_destinations()
-                channels = [x for x in destinations if x["kind"] == "channel"]
-                groups = [x for x in destinations if x["kind"] == "group"]
-
-                if not channels:
-                    channel_id, channel_title = await personal_telegram.create_channel(
-                        "AI Lab — автономные проекты",
-                        "Эксперименты, технологии и проекты команды AI Agents."
-                    )
-                    storage.register_destination(channel_id, channel_title, "channel")
-                    channels = [{"chat_id": channel_id, "title": channel_title, "kind": "channel"}]
-                    storage.save_event("autonomous_create_channel", "content", True)
-
-                if not groups:
-                    group_id, group_title = await personal_telegram.create_group(
-                        "AI Lab — рабочее сообщество",
-                        "Открытое обсуждение проектов и публикаций AI Lab."
-                    )
-                    storage.register_destination(group_id, group_title, "group")
-                    groups = [{"chat_id": group_id, "title": group_title, "kind": "group"}]
-                    storage.save_event("autonomous_create_group", "assistant", True)
-
                 enabled = storage.list_agents()
-                content_agent = next((a for a in enabled if a["agent_id"] == "content"), enabled[0] if enabled else None)
-                moderation_agent = next((a for a in enabled if a["agent_id"] == "moderation"), None)
-                if content_agent is None:
-                    raise RuntimeError("No enabled agents")
+                if not enabled:
+                    raise RuntimeError("Нет включённых агентов")
 
-                draft = await dispatcher._generate(
-                    f"Твоя роль: {content_agent['system_prompt']}\n"
-                    "Ты автор Telegram-канала AI Lab. Пиши естественно и по-человечески, "
-                    "как грамотный автор, который действительно разбирается в теме. Не используй "
-                    "канцелярит, шаблонные вступления, искусственные заголовки, рекламные клише, "
-                    "обязательные списки и подписи от имени агента. Не вставляй тире или дефисы "
-                    "для декоративного оформления. Структуру выбирай по смыслу: иногда достаточно "
-                    "двух живых абзацев. Пиши по-русски о технологиях, ИИ и цифровых проектах. "
-                    "Не выдумывай новости, цифры, источники или личный опыт. Не выдавай себя за "
-                    "конкретного человека. Не проси личные данные и не призывай к спаму. "
-                    "Верни только готовую публикацию."
-                )
-                post = draft.strip()
-                if moderation_agent:
-                    review = await dispatcher._generate(
-                        f"Твоя роль: {moderation_agent['system_prompt']}\n"
-                        "Проверь публикацию перед открытым размещением. Сохрани естественный "
-                        "человеческий стиль и голос автора. Не превращай текст в канцелярский отчёт. "
-                        "Удали неподтверждённые утверждения, персональные данные, спам и сомнительные обещания. "
-                        "Если текст безопасен, верни исправленный пост. Если нет — верни ровно SKIP.\n\n"
-                        "ТЕКСТ:\n" + post[:3500]
+                # Shared team notebook: each agent sees recent work from everyone.
+                shared_history = storage.history(settings.owner_telegram_id, limit=18)
+                shared_context = "\n".join(
+                    f"{item['role']}: {item['content'][:900]}" for item in shared_history
+                ) or "(пока нет записей)"
+
+                results = []
+                for agent in enabled:
+                    task = role_tasks.get(
+                        agent["agent_id"],
+                        "Изучи общую работу команды, найди полезную задачу в своей специализации и предложи конкретный результат."
                     )
-                    if review.strip().upper() == "SKIP":
-                        storage.save_event("autonomous_publish", content_agent["agent_id"], False, error_type="ModerationRejected")
-                        await bot.send_message(settings.owner_telegram_id, "Автономная публикация пропущена модератором.")
-                        await asyncio.sleep(6 * 60 * 60)
-                        continue
-                    post = review.strip()
+                    prompt = (
+                        f"SYSTEM ROLE:\n{agent['system_prompt']}\n\n"
+                        "Ты работаешь в автономной команде. Учитывай общий журнал ниже, "
+                        "не повторяй уже сделанное, отмечай неопределённость. "
+                        "Не выполняй внешние действия и не заявляй о действиях, которых не совершал. "
+                        "Не запрашивай секреты. Верни короткий, предметный рабочий отчёт: "
+                        "что изучил, что предлагаешь/сделал интеллектуально, следующий шаг и кому нужна передача.\n\n"
+                        f"ЗАДАЧА:\n{task}\n\nОБЩИЙ ЖУРНАЛ КОМАНДЫ:\n{shared_context}"
+                    )
+                    result = await dispatcher._generate(prompt)
+                    result = result.strip()[:2600]
+                    storage.add_message(
+                        settings.owner_telegram_id, f"agent:{agent['agent_id']}", result
+                    )
+                    storage.save_event("autonomous_work", agent["agent_id"], True)
+                    results.append((agent, result))
 
-                if not post:
-                    raise RuntimeError("Generated post is empty")
-                sent = await personal_telegram.publish(int(channels[0]["chat_id"]), post[:3900])
-                storage.save_event("autonomous_publish", content_agent["agent_id"], True)
-                storage.add_message(settings.owner_telegram_id, "assistant",
-                                    "[Автономная публикация] " + post[:5500])
-                await bot.send_message(
-                    settings.owner_telegram_id,
-                    f"Автономная команда опубликовала пост в «{channels[0]['title']}». "
-                    f"Telegram message ID: {sent.id}. Следующий цикл — примерно через 6 часов."
-                )
-                await asyncio.sleep(6 * 60 * 60)
+                # Cross-review: each agent's output is checked by a different enabled colleague.
+                reviews = []
+                if len(results) > 1:
+                    for index, (author, result) in enumerate(results):
+                        reviewer = results[(index + 1) % len(results)][0]
+                        review = await dispatcher._generate(
+                            f"Твоя роль: {reviewer['system_prompt']}\n"
+                            f"Коллега {author['name']} подготовил рабочий результат:\n{result}\n\n"
+                            "Проверь его критически: что полезно, что спорно, чего не хватает, "
+                            "какой следующий шаг. Не переписывай весь отчёт. До 700 символов."
+                        )
+                        reviews.append((author, reviewer, review.strip()[:900]))
+                        storage.add_message(
+                            settings.owner_telegram_id,
+                            f"review:{reviewer['agent_id']}->{author['agent_id']}",
+                            review.strip()[:1800]
+                        )
+                        storage.save_event("peer_review", reviewer["agent_id"], True)
+
+                report = ["🧠 Автономный рабочий цикл команды завершён."]
+                report.append(f"Работали: {len(results)} агентов. Проведено взаимных проверок: {len(reviews)}.")
+                for agent, result in results:
+                    report.append(f"\n**{agent['name']}**\n{result[:1100]}")
+                for author, reviewer, review in reviews:
+                    report.append(f"\nПроверка работы {author['name']} агентом {reviewer['name']}:\n{review[:500]}")
+                report_text = "\n".join(report)
+                storage.add_message(settings.owner_telegram_id, "team_cycle", report_text)
+                await bot.send_message(settings.owner_telegram_id, report_text[:3900])
+
+                # Keep public publishing separate and slower: only reviewed content,
+                # only to an owned/registered channel, never private unsolicited DMs.
+                await asyncio.sleep(interval_seconds)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.exception("Autonomous execution cycle failed")
+                logger.exception("Autonomous team cycle failed")
                 try:
                     await bot.send_message(
                         settings.owner_telegram_id,
-                        "Автономный цикл не смог выполнить действие: "
+                        "Автономный рабочий цикл прервался: "
                         f"{type(exc).__name__}. Повторная попытка через 15 минут."
                     )
                 except Exception:
