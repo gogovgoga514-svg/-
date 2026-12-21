@@ -134,26 +134,26 @@ class Dispatcher:
         route = await self.route(message, explicit_agent)
         agent = route["primary"]
         history = self.storage.history(user_id)
-        context = "\\n".join(f"{item['role']}: {item['content']}" for item in history)
+        context = "\n".join(f"{item['role']}: {item['content']}" for item in history)
         shared_context = (
-            "Общая память диалога (последние сообщения; доступна всем агентам):\\n"
+            "Общая память диалога (последние сообщения; доступна всем агентам):\n"
             f"{context or '(нет истории)'}"
         )
         base = (
-            f"{shared_context}\\n\\n"
-            f"Запрос пользователя:\\n{message[:6000]}"
+            f"{shared_context}\n\n"
+            f"Запрос пользователя:\n{message[:6000]}"
         )
         try:
             if route["collaborators"]:
                 collaborator = route["collaborators"][0]
                 primary_task = (
-                    f"Твоя роль: {agent['system_prompt']}\\n"
-                    "Подготовь самостоятельное решение задачи. Не упоминай внутреннюю маршрутизацию.\\n" + base
+                    f"Твоя роль: {agent['system_prompt']}\n"
+                    "Подготовь самостоятельное решение задачи. Не упоминай внутреннюю маршрутизацию.\n" + base
                 )
                 collaborator_task = (
-                    f"Твоя роль: {collaborator['system_prompt']}\\n"
+                    f"Твоя роль: {collaborator['system_prompt']}\n"
                     "Независимо реши задачу со своей профессиональной стороны. "
-                    "Укажи важные замечания и пробелы, не повторяй чужой ответ.\\n" + base
+                    "Укажи важные замечания и пробелы, не повторяй чужой ответ.\n" + base
                 )
                 primary_result, collaborator_result = await asyncio.gather(
                     self._generate(primary_task), self._generate(collaborator_task)
@@ -161,25 +161,25 @@ class Dispatcher:
                 synthesis_prompt = (
                     "Ты главный помощник и редактор результата. Объедини два ответа в один точный, "
                     "полезный ответ пользователю. Устрани повторы и противоречия; если факты расходятся, "
-                    "обозначь неопределённость. Не выдумывай данные. Ответь на языке пользователя.\\n"
-                    f"Запрос: {message[:6000]}\\n"
-                    f"Основной ответ ({agent['agent_id']}):\\n{primary_result[:5000]}\\n"
-                    f"Дополнение ({collaborator['agent_id']}):\\n{collaborator_result[:3500]}"
+                    "обозначь неопределённость. Не выдумывай данные. Ответь на языке пользователя.\n"
+                    f"Запрос: {message[:6000]}\n"
+                    f"Основной ответ ({agent['agent_id']}):\n{primary_result[:5000]}\n"
+                    f"Дополнение ({collaborator['agent_id']}):\n{collaborator_result[:3500]}"
                 )
                 draft = await self._generate(synthesis_prompt)
                 review_prompt = (
                     "Проведи финальную проверку ответа на соответствие запросу, логические ошибки, "
                     "неподтверждённые утверждения и пропущенные важные оговорки. Исправь только реальные "
                     "недостатки. Верни готовый ответ без комментариев о проверке. "
-                    "Не добавляй факты, которых нет в исходных данных.\\n"
-                    f"Запрос: {message[:5000]}\\nЧерновик:\\n{draft[:6500]}"
+                    "Не добавляй факты, которых нет в исходных данных.\n"
+                    f"Запрос: {message[:5000]}\nЧерновик:\n{draft[:6500]}"
                 )
                 answer = await self._generate(review_prompt)
                 agent_label = f"{agent['agent_id']} + {collaborator['agent_id']} + review"
             else:
                 prompt = (
-                    f"SYSTEM ROLE:\\n{agent['system_prompt']}\\n\\n"
-                    f"{shared_context}\\n\\nUSER MESSAGE:\\n{message[:6000]}"
+                    f"SYSTEM ROLE:\n{agent['system_prompt']}\n\n"
+                    f"{shared_context}\n\nUSER MESSAGE:\n{message[:6000]}"
                 )
                 answer = await self._generate(prompt)
                 agent_label = agent["agent_id"]
