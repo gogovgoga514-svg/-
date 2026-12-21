@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import re
 
@@ -295,6 +296,115 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
             )
         except ValueError as exc:
             await message.answer(str(exc))
+
+    @router.message(Command("meeting"))
+    async def meeting(message: Message) -> None:
+        if await deny_non_owner(message):
+            return
+        topic = (message.text or "").partition(" ")[2].strip()
+        if len(topic) < 8:
+            await message.answer(
+                "Формат: /meeting тема совещания\n"
+                "Пример: /meeting Разработать план развития нашего Telegram-проекта на месяц"
+            )
+            return
+
+        agents = storage.list_agents()
+        if not agents:
+            await message.answer("Нет включённых агентов. Включи хотя бы одного и повтори.")
+            return
+
+        # Ограничиваем число участников, чтобы совещание не создавало
+        # неограниченное количество запросов к модели.
+        participants = agents[:8]
+        omitted = max(0, len(agents) - len(participants))
+        status = await message.answer(
+            f"🗣 Собираю совещание: {len(participants)} агентов.\n"
+            "Каждый подготовит отдельное мнение, затем главный помощник объединит и проверит выводы."
+        )
+        started = __import__("time").monotonic()
+
+        async def ask_agent(agent: dict) -> tuple[dict, str | Exception]:
+            prompt = (
+                f"Твоя роль и специализация: {agent['system_prompt']}\n\n"
+                "Ты участвуешь во внутреннем рабочем совещании команды. "
+                "Дай самостоятельное, предметное мнение по теме. "
+                "Укажи конкретные предложения, риски, зависимости и что нужно проверить. "
+                "Не выдумывай факты и не заявляй, что выполнял внешние действия. "
+                "Пиши кратко, по-русски, структурированно.\n\n"
+                f"ТЕМА СОВЕЩАНИЯ:\n{topic[:2500]}"
+            )
+            try:
+                return agent, await dispatcher._generate(prompt)
+            except Exception as exc:
+                logger.exception("Meeting participant failed: %s", agent["agent_id"])
+                return agent, exc
+
+        results = await asyncio.gather(*(ask_agent(agent) for agent in participants))
+        contributions = []
+        failures = []
+        for agent, result in results:
+            if isinstance(result, Exception):
+                failures.append(f"{agent['agent_id']}: {type(result).__name__}")
+                storage.save_event("meeting", agent["agent_id"], False,
+                                   error_type=type(result).__name__)
+            else:
+                contributions.append((agent, result))
+                storage.save_event("meeting", agent["agent_id"], True)
+
+        if not contributions:
+            await status.edit_text("Совещание не состоялось: ни один агент не смог подготовить ответ.")
+            return
+
+        contributions_text = "\n\n".join(
+            f"МНЕНИЕ {agent['name']} ({agent['agent_id']}):\n{result[:2200]}"
+            for agent, result in contributions
+        )
+        synthesis_prompt = (
+            "Ты главный помощник и председатель совещания. Подготовь единый протокол по теме. "
+            "Сопоставь позиции специалистов, выдели совпадения и разногласия, "
+            "сформируй конкретные решения и следующие шаги. Отдельно укажи риски, "
+            "неопределённости и вопросы, требующие решения владельца. "
+            "Не приписывай участникам мнения, которых они не высказывали; "
+            "не выдавай предложения за уже выполненные действия. Ответь по-русски.\n\n"
+            f"ТЕМА:\n{topic[:2500]}\n\n{contributions_text}"
+        )
+        try:
+            draft = await dispatcher._generate(synthesis_prompt)
+            review_prompt = (
+                "Проверь протокол совещания на логические противоречия, неподтверждённые факты, "
+                "пропущенные риски и ясность следующих шагов. Исправь недостатки, "
+                "сохрани различия мнений и явно обозначь, что требует подтверждения владельца. "
+                "Верни только окончательный протокол на русском языке. Не выдумывай факты.\n\n"
+                f"ТЕМА:\n{topic[:2500]}\n\nПРОЕКТ ПРОТОКОЛА:\n{draft[:8500]}"
+            )
+            final_report = await dispatcher._generate(review_prompt)
+            storage.save_event(
+                "meeting", "assistant", True,
+                int((__import__("time").monotonic() - started) * 1000)
+            )
+            storage.add_message(message.from_user.id, "user", "[Совещание] " + topic)
+            storage.add_message(message.from_user.id, "assistant", "[Протокол совещания]\n" + final_report)
+            footer = (
+                f"\n\nУчастники: {', '.join(a['agent_id'] for a, _ in contributions)}."
+                + (f"\nНе ответили: {', '.join(failures)}." if failures else "")
+                + (f"\nНе включены в этот запуск (лимит 8): {omitted}." if omitted else "")
+            )
+            chunks = split_telegram_text(final_report + footer)
+            await status.edit_text(chunks[0])
+            for chunk in chunks[1:]:
+                await message.answer(chunk)
+        except Exception:
+            logger.exception("Meeting synthesis failed")
+            storage.save_event(
+                "meeting", "assistant", False,
+                int((__import__("time").monotonic() - started) * 1000),
+                "SynthesisError"
+            )
+            await status.edit_text(
+                "Агенты подготовили мнения, но не удалось собрать итоговый протокол. "
+                "Попробуй повторить совещание позже."
+            )
 
     @router.message(Command("memory"))
     async def memory(message: Message) -> None:
