@@ -672,118 +672,153 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
     autonomy_task = None
 
     async def autonomous_loop() -> None:
-        # Continuous role-based work cycle. Agents work separately, then review
-        # one another's latest results. External actions remain narrowly bounded.
+        """Resilient autonomous work loop: one provider failure never kills the team."""
         role_tasks = {
-            "strategist": "Изучи состояние команды и предложи один приоритетный шаг развития проекта AI Lab. Сформулируй цель, критерий успеха и кому из коллег передать задачу.",
-            "inventor": "Придумай и проработай одну новую полезную идею для AI Lab или его сообщества. Дай практический первый прототип и оцени сложность.",
-            "communicator": "Проанализируй последние результаты команды и предложи способ сделать сообщество полезнее и дружелюбнее. Подготовь вариант обсуждения или ответа, но никому не пиши лично.",
-            "engineer": "Проведи технический аудит известных функций проекта по доступному контексту. Найди один конкретный риск или улучшение и предложи проверяемый план. Не утверждай, что запускал тесты.",
-            "critic": "Независимо проверь последние планы и результаты коллег. Найди слабые предположения, риски и способ проверить ключевое утверждение."
+            "strategist": "Выбери один приоритет развития AI Lab. Дай цель, критерий успеха и конкретную задачу коллеге.",
+            "inventor": "Создай один применимый материал, прототип или концепцию для AI Lab. Не ограничивайся идеями — подготовь сам артефакт в тексте.",
+            "communicator": "Подготовь полезный пост, FAQ или сценарий обсуждения для собственного сообщества. Не отправляй личные сообщения.",
+            "engineer": "Найди конкретное техническое улучшение в доступном кодовом контексте. Дай патч/псевдокод и тест-план; не заявляй о запуске тестов.",
+            "critic": "Проверь последние результаты команды. Найди ошибку или риск и предложи конкретное исправление."
         }
-        # Explicitly forget the obsolete shop/300000 memory-test topic.
         storage.forget_shop_300000_topic()
         interval_seconds = 5 * 60
-        report_every_cycles = 6
         cycle_number = 0
+        logger.info("Autonomous team loop started; interval=%ss", interval_seconds)
+
+        async def generate_resilient(prompt: str, agent_id: str) -> str:
+            last_error = None
+            for attempt in range(2):
+                try:
+                    return (await dispatcher._generate(prompt)).strip()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    last_error = exc
+                    logger.warning(
+                        "Autonomous generation failed: agent=%s attempt=%s error=%s",
+                        agent_id, attempt + 1, type(exc).__name__
+                    )
+                    if attempt == 0:
+                        await asyncio.sleep(4)
+            raise last_error
+
         while True:
+            cycle_started = asyncio.get_running_loop().time()
+            cycle_number += 1
+            results = []
+            failures = []
             try:
                 enabled = storage.list_agents()
                 if not enabled:
-                    raise RuntimeError("Нет включённых агентов")
+                    logger.warning("Autonomous cycle %s skipped: no enabled agents", cycle_number)
+                    await asyncio.sleep(interval_seconds)
+                    continue
 
-                # Shared team notebook: each agent sees recent work from everyone.
-                shared_history = storage.history(settings.owner_telegram_id, limit=18)
+                shared_history = storage.history(settings.owner_telegram_id, limit=14)
                 shared_context = "\n".join(
-                    f"{item['role']}: {item['content'][:900]}" for item in shared_history
+                    f"{item['role']}: {item['content'][:650]}" for item in shared_history
                 ) or "(пока нет записей)"
+                logger.info("Autonomous cycle %s started; enabled_agents=%s", cycle_number, len(enabled))
 
-                results = []
                 for agent in enabled:
-                    task = role_tasks.get(
-                        agent["agent_id"],
-                        "Изучи общую работу команды, найди полезную задачу в своей специализации и предложи конкретный результат."
-                    )
-                    private_memory = storage.get_agent_memory(agent["agent_id"])
-                    prompt = (
-                        f"SYSTEM ROLE:\n{agent['system_prompt']}\n\n"
-                        "ЗАПРЕТ НА СТАРЫЙ КОНТЕКСТ: не вспоминай, не обсуждай, не развивай "
-                        "и не используй старую тестовую тему про магазин и сумму 300000 (300 000). "
-                        "Считай её отменённой и не относящейся к текущим проектам. Если она встретится "
-                        "в старых записях, игнорируй её. Не восстанавливай эту тему самостоятельно.\n\n"
-                        "Ты автономный специалист со своей инициативой. Сам выбери наиболее полезную "
-                        "следующую задачу в пределах своей специализации, исходя из собственных прошлых "
-                        "результатов, общей работы команды и незакрытых проблем. Не жди указаний владельца. "
-                        "Каждый цикл делай новый конкретный шаг: исследование, план, черновик, аудит, "
-                        "проверку гипотезы или улучшение проекта. Сначала кратко назови выбранную задачу "
-                        "и почему выбрал её, затем выполни доступную интеллектуальную часть. "
-                        "Не повторяй завершённое. Отмечай факты и гипотезы отдельно. "
-                        "Не утверждай, что совершил внешнее действие, если его не совершал. "
-                        "Не отправляй личные сообщения незнакомым людям, не вступай в группы и не "
-                        "публикуй во внешние сообщества без отдельного разрешённого рабочего процесса. "
-                        "Публичные посты — только в собственных зарегистрированных площадках; "
-                        "никаких массовых рассылок, спама, финансовых действий, обещаний или раскрытия секретов. "
-                        "В конце верни краткую заметку для собственной долговременной памяти: "
-                        "выводы, открытые задачи, что уже пробовал и следующий шаг.\n\n"
-                        f"ТВОЯ ПАМЯТЬ:\n{private_memory[-5000:] or '(пока пусто)'}\n\n"
-                        f"СТАРТОВОЕ НАПРАВЛЕНИЕ:\n{task}\n\nОБЩИЙ ЖУРНАЛ КОМАНДЫ:\n{shared_context}"
-                    )
-                    result = (await dispatcher._generate(prompt)).strip()[:4200]
-                    storage.save_agent_memory(agent["agent_id"], result)
+                    agent_id = agent["agent_id"]
+                    try:
+                        logger.info("Autonomous agent started: cycle=%s agent=%s", cycle_number, agent_id)
+                        private_memory = storage.get_agent_memory(agent_id)
+                        task = role_tasks.get(
+                            agent_id,
+                            "Сам выбери полезную задачу в своей специализации и создай конкретный результат."
+                        )
+                        prompt = (
+                            f"SYSTEM ROLE:\n{agent['system_prompt']}\n\n"
+                            "Ты самостоятельный специалист AI Lab. Выбери следующую незавершённую задачу, "
+                            "выполни её доступную часть и оставь конкретный результат, а не общий план. "
+                            "Не повторяй прошлую работу. Разделяй факты и гипотезы. "
+                            "Не утверждай, что совершил внешние действия, если этого не было. "
+                            "Не вспоминай и не используй отменённую тестовую тему про магазин и 300000. "
+                            "Не пиши незнакомым людям, не вступай в группы, не делай массовых рассылок, "
+                            "не раскрывай секреты и не выполняй финансовые действия. Публикации допустимы "
+                            "только в собственных зарегистрированных площадках через отдельный безопасный процесс. "
+                            "В конце добавь короткую заметку: что сделано, что осталось, следующий шаг.\n\n"
+                            f"ТВОЯ ПАМЯТЬ:\n{private_memory[-3500:] or '(пока пусто)'}\n\n"
+                            f"НАПРАВЛЕНИЕ:\n{task}\n\nЖУРНАЛ КОМАНДЫ:\n{shared_context}"
+                        )
+                        result = (await generate_resilient(prompt, agent_id))[:3800]
+                        if not result:
+                            raise RuntimeError("Пустой ответ модели")
+                        storage.save_agent_memory(agent_id, result)
+                        storage.add_message(settings.owner_telegram_id, f"agent:{agent_id}", result)
+                        storage.save_event("autonomous_work", agent_id, True)
+                        results.append((agent, result))
+                        logger.info("Autonomous agent completed: cycle=%s agent=%s chars=%s",
+                                    cycle_number, agent_id, len(result))
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        failures.append((agent, type(exc).__name__))
+                        storage.save_event("autonomous_work", agent_id, False, error_type=type(exc).__name__)
+                        logger.exception("Autonomous agent failed: cycle=%s agent=%s", cycle_number, agent_id)
 
-                    storage.add_message(
-                        settings.owner_telegram_id, f"agent:{agent['agent_id']}", result
-                    )
-                    storage.save_event("autonomous_work", agent["agent_id"], True)
-                    results.append((agent, result))
-
-                # Cross-review: each agent's output is checked by a different enabled colleague.
+                # One rotating peer review per cycle prevents review calls from starving core work.
                 reviews = []
                 if len(results) > 1:
-                    for index, (author, result) in enumerate(results):
-                        reviewer = results[(index + 1) % len(results)][0]
-                        review = await dispatcher._generate(
+                    author, result = results[(cycle_number - 1) % len(results)]
+                    reviewer = results[cycle_number % len(results)][0]
+                    try:
+                        review = await generate_resilient(
                             f"Твоя роль: {reviewer['system_prompt']}\n"
-                            f"Коллега {author['name']} подготовил рабочий результат:\n{result}\n\n"
-                            "Проверь его критически: что полезно, что спорно, чего не хватает, "
-                            "какой следующий шаг. Не переписывай весь отчёт. До 700 символов."
+                            f"Результат коллеги {author['name']}:\n{result}\n\n"
+                            "Проведи короткую критическую проверку: одна сильная сторона, один риск "
+                            "и одно конкретное улучшение. До 500 символов.",
+                            f"review:{reviewer['agent_id']}"
                         )
-                        reviews.append((author, reviewer, review.strip()[:900]))
-                        storage.add_message(
-                            settings.owner_telegram_id,
-                            f"review:{reviewer['agent_id']}->{author['agent_id']}",
-                            review.strip()[:1800]
-                        )
+                        reviews.append((author, reviewer, review[:650]))
+                        storage.add_message(settings.owner_telegram_id,
+                            f"review:{reviewer['agent_id']}->{author['agent_id']}", review[:1200])
                         storage.save_event("peer_review", reviewer["agent_id"], True)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        logger.exception("Peer review failed in cycle %s", cycle_number)
+                        storage.save_event("peer_review", reviewer["agent_id"], False,
+                                           error_type=type(exc).__name__)
 
-                report = ["🧠 Автономный рабочий цикл команды завершён."]
-                report.append(f"Работали: {len(results)} агентов. Проведено взаимных проверок: {len(reviews)}.")
+                duration = int((asyncio.get_running_loop().time() - cycle_started) * 1000)
+                report = [
+                    f"Рабочий цикл №{cycle_number}. Успешно: {len(results)}/{len(enabled)}; "
+                    f"ошибок: {len(failures)}; проверок: {len(reviews)}; время: {duration // 1000} сек."
+                ]
                 for agent, result in results:
-                    report.append(f"\n**{agent['name']}**\n{result[:1100]}")
+                    report.append(f"\n{agent['name']}\n{result[:850]}")
+                for agent, error in failures:
+                    report.append(f"\n{agent['name']}: временная ошибка {error}; задача останется на повтор.")
                 for author, reviewer, review in reviews:
-                    report.append(f"\nПроверка работы {author['name']} агентом {reviewer['name']}:\n{review[:500]}")
+                    report.append(f"\nПроверка {author['name']} от {reviewer['name']}: {review}")
                 report_text = "\n".join(report)
                 storage.add_message(settings.owner_telegram_id, "team_cycle", report_text)
-                cycle_number += 1
-                if cycle_number % report_every_cycles == 0:
-                    await bot.send_message(settings.owner_telegram_id, report_text[:3900])
+                storage.save_event("autonomous_cycle", "team", len(results) > 0, duration_ms=duration,
+                                   error_type="partial" if failures else None)
+                logger.info("Autonomous cycle %s completed: success=%s failed=%s reviews=%s duration_ms=%s",
+                            cycle_number, len(results), len(failures), len(reviews), duration)
 
-                # Agents keep selecting and advancing their own tasks every five minutes.
-                # Owner receives a digest every six cycles rather than notification spam.
+                # Send a digest after every third cycle; failures are visible immediately.
+                if cycle_number % 3 == 0 or failures:
+                    await bot.send_message(settings.owner_telegram_id, report_text[:3900])
                 await asyncio.sleep(interval_seconds)
             except asyncio.CancelledError:
+                logger.info("Autonomous team loop stopped")
                 raise
             except Exception as exc:
-                logger.exception("Autonomous team cycle failed")
+                logger.exception("Autonomous team cycle %s crashed", cycle_number)
                 try:
                     await bot.send_message(
                         settings.owner_telegram_id,
-                        "Автономный рабочий цикл прервался: "
-                        f"{type(exc).__name__}. Повторная попытка через 15 минут."
+                        f"Сбой цикла №{cycle_number}: {type(exc).__name__}. "
+                        "Команда сохранит результаты и повторит попытку через 5 минут."
                     )
                 except Exception:
                     logger.exception("Could not notify owner about autonomous failure")
-                await asyncio.sleep(15 * 60)
+                await asyncio.sleep(interval_seconds)
 
     async def handle_personal_incoming(event, sender) -> None:
         incoming_text = (event.message.message or "").strip()
