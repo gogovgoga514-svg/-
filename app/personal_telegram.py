@@ -7,6 +7,7 @@ from pathlib import Path
 import qrcode
 from telethon import TelegramClient
 from telethon.errors import SessionPasswordNeededError
+from aiogram.types import BufferedInputFile
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,7 @@ class PersonalTelegram:
             stream.seek(0)
             await bot.send_photo(
                 chat_id,
-                stream,
+                BufferedInputFile(stream.getvalue(), filename='telegram-login-qr.png'),
                 caption=("QR для входа в личный Telegram. Отсканируй его в официальном Telegram "
                          "на устройстве, где аккаунт уже открыт. Никому не пересылай этот QR. "
                          "Он временный.")
