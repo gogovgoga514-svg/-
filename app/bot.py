@@ -1,4 +1,5 @@
 import logging
+import re
 
 from aiogram import Bot, Dispatcher, Router
 from aiogram.filters import Command, CommandStart
@@ -40,6 +41,39 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
             "/cancel_agent — отменить последний проект\n"
             "/use agent_id текст — выбрать агента вручную"
         )
+
+    @router.message(Command("gemini_test"))
+    async def gemini_test(message: Message) -> None:
+        if not is_owner(message):
+            await message.answer("Эта команда доступна только владельцу бота.")
+            return
+        status = await message.answer("Проверяю подключение к Gemini…")
+        try:
+            response = await client.aio.models.generate_content(
+                model=settings.gemini_model,
+                contents="Ответь одним словом: OK",
+            )
+            result = (response.text or "").strip()
+            if result:
+                await status.edit_text(
+                    f"Gemini отвечает. Модель: {settings.gemini_model}\nОтвет: {result[:200]}"
+                )
+            else:
+                await status.edit_text(
+                    f"Gemini API ответил без текста. Модель: {settings.gemini_model}"
+                )
+        except Exception as exc:
+            logger.exception("Gemini connectivity test failed")
+            detail = f"{type(exc).__name__}: {exc}"
+            # Never echo configured credentials back to Telegram.
+            for secret in (settings.gemini_api_key, settings.telegram_bot_token):
+                if secret:
+                    detail = detail.replace(secret, "[скрыто]")
+            detail = re.sub(r"(?i)(key=)[^&\\s]+", r"\\1[скрыто]", detail)
+            await status.edit_text(
+                f"Gemini не прошёл проверку.\nМодель: {settings.gemini_model}\n"
+                f"Ошибка: {detail[:1200]}"
+            )
 
     @router.message(Command("agents"))
     async def agents(message: Message) -> None:
