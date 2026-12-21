@@ -62,7 +62,8 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
             "/agents — список агентов и их состояние\n"
             "/health — состояние бота и базы\n"
             "/stats — статистика запросов\n"
-            "/route текст — показать выбранного агента\n"
+            "/route текст — показать решение ИИ-диспетчера\n"
+            "/memory — показать краткую историю общего контекста\n"
             "/test_agents — проверить всех агентов через Gemini\n"
             "/enable_agent ID и /disable_agent ID — управление агентами\n"
             "/newagent описание — подготовить нового агента\n"
@@ -145,9 +146,35 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
             await message.answer("Формат: /route текст запроса")
             return
         try:
-            await message.answer(f"Для этого запроса выбран агент: {dispatcher.preview_route(query)}")
+            decision = await dispatcher.preview_route(query)
+            primary = decision["primary"]["agent_id"]
+            collaborators = decision["collaborators"]
+            extra = ", ".join(item["agent_id"] for item in collaborators) or "нет"
+            await message.answer(
+                f"Основной агент: {primary}\\n"
+                f"Агенты-помощники: {extra}\\n"
+                f"Сложность: {decision['complexity']}\\n"
+                f"Причина: {decision['reason']}"
+            )
         except ValueError as exc:
             await message.answer(str(exc))
+
+    @router.message(Command("memory"))
+    async def memory(message: Message) -> None:
+        if await deny_non_owner(message):
+            return
+        if not message.from_user:
+            return
+        history = storage.history(message.from_user.id, limit=10)
+        if not history:
+            await message.answer("Общая память диалога пока пуста. Напиши обычное сообщение, чтобы начать историю.")
+            return
+        lines = ["Последние записи общей памяти (видны всем агентам):"]
+        for item in history:
+            role = "Ты" if item["role"] == "user" else "AI"
+            excerpt = item["content"].replace("\\n", " ")[:220]
+            lines.append(f"• {role}: {excerpt}")
+        await message.answer("\\n".join(lines))
 
     @router.message(Command("agents"))
     async def agents(message: Message) -> None:
