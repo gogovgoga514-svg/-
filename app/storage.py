@@ -227,6 +227,31 @@ class Storage:
                 (agent_id, memory[-12000:]),
             )
 
+    def forget_shop_300000_topic(self) -> dict[str, int]:
+        """Remove only stored notes explicitly matching the old shop/300000 test topic."""
+        with self._connect() as db:
+            rows = db.execute("SELECT agent_id, memory FROM agent_memories").fetchall()
+            cleared_memories = 0
+            for row in rows:
+                memory = row["memory"] or ""
+                low = memory.casefold()
+                has_amount = "300000" in low or "300 000" in low or "300 000" in low or "300,000" in low
+                has_shop = any(word in low for word in ("магазин", "магазина", "магазине", "store", "shop"))
+                if has_amount and has_shop:
+                    db.execute("UPDATE agent_memories SET memory='', updated_at=CURRENT_TIMESTAMP WHERE agent_id=?",
+                               (row["agent_id"],))
+                    cleared_memories += 1
+            messages = db.execute("SELECT id, content FROM messages").fetchall()
+            deleted_messages = 0
+            for row in messages:
+                low = (row["content"] or "").casefold()
+                has_amount = "300000" in low or "300 000" in low or "300 000" in low or "300,000" in low
+                has_shop = any(word in low for word in ("магазин", "магазина", "магазине", "store", "shop"))
+                if has_amount and has_shop:
+                    db.execute("DELETE FROM messages WHERE id=?", (row["id"],))
+                    deleted_messages += 1
+        return {"cleared_memories": cleared_memories, "deleted_messages": deleted_messages}
+
     def add_message(self, user_id: int, role: str, content: str) -> None:
         with self._connect() as db:
             db.execute(
