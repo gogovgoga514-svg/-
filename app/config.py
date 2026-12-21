@@ -40,6 +40,7 @@ def get_settings() -> Settings:
         telegram_bot_token=token,
         gemini_api_key=api_key,
         owner_telegram_id=owner_id,
-        gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip(),
-        database_path=os.getenv("DATABASE_PATH", "data/agents.sqlite3").strip(),
+        # Gemini 2.5 Flash is no longer the recommended model for new projects.
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash",
+        database_path=os.getenv("DATABASE_PATH", "data/agents.sqlite3").strip() or "data/agents.sqlite3",
     )
