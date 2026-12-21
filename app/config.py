@@ -36,11 +36,14 @@ def get_settings() -> Settings:
     except ValueError as exc:
         raise RuntimeError("OWNER_TELEGRAM_ID must be a numeric Telegram user ID") from exc
 
+    # Use a Gemini Developer API model intended for broad API availability.
+    # GEMINI_MODEL can still override this in Railway when explicitly configured.
+    model = os.getenv("GEMINI_MODEL", "").strip() or "gemini-3.5-flash-lite"
+
     return Settings(
         telegram_bot_token=token,
         gemini_api_key=api_key,
         owner_telegram_id=owner_id,
-        # Gemini 2.5 Flash is no longer the recommended model for new projects.
-        gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash",
+        gemini_model=model,
         database_path=os.getenv("DATABASE_PATH", "data/agents.sqlite3").strip() or "data/agents.sqlite3",
     )
