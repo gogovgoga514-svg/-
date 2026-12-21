@@ -5,7 +5,8 @@ import os
 from pathlib import Path
 
 import qrcode
-from telethon import TelegramClient\nfrom telethon.utils import get_peer_id
+from telethon import TelegramClient
+from telethon.utils import get_peer_id
 from telethon.errors import SessionPasswordNeededError
 from aiogram.types import BufferedInputFile
 
