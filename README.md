@@ -42,6 +42,21 @@ Send any ordinary message to talk to the dispatcher. You can also begin a messag
 
 This is an initial working foundation, not a production-hardened multi-tenant platform. Keep the bot private while testing. Do not commit `.env`, tokens, API keys, personal data, or database files. Review an agent's purpose before approving it. The MVP does not let an agent execute arbitrary code, call external tools, or change its own permissions.
 
-## Deployment
+## Deployment (Railway)
 
-The bot uses long polling and must run in a process that stays online. A free hosting tier may sleep, impose usage limits, or change its terms; check the provider's current limits before relying on it. Gemini API usage can also have quotas and rate limits.
+The repository includes a Dockerfile for Railway or another Docker-capable host.
+
+1. Create a Railway account and choose **New Project → Deploy from GitHub repo**.
+2. Connect GitHub and select `gogovgoga514-svg/-`.
+3. Railway detects the Dockerfile and builds the bot.
+4. In the service's **Variables** tab, add:
+   - `TELEGRAM_BOT_TOKEN` — a freshly rotated token from BotFather.
+   - `GEMINI_API_KEY` — your Google AI Studio API key.
+   - `OWNER_TELEGRAM_ID` — the owner's numeric Telegram ID.
+   - `DATABASE_PATH` — `/data/agents.sqlite3`.
+5. Add a Railway **Volume** mounted at `/data` so SQLite data survives redeploys.
+6. Deploy and inspect the service logs. A successful process should remain running and show no configuration or API errors.
+
+Do not put secrets in GitHub files, commit history, chat messages, or screenshots. Enter them only in Railway's Variables interface.
+
+Railway's Free plan currently includes $5 of monthly usage and sleeps services after 5–10 minutes without outbound traffic; the bot's long-polling connection normally keeps it active, but the monthly credit can run out. The Hobby plan has a $5 monthly minimum. Check current limits before relying on continuous uptime.
