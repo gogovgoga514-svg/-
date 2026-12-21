@@ -406,6 +406,81 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
                 "Попробуй повторить совещание позже."
             )
 
+    @router.message(Command("create_channel"))
+    async def create_channel(message: Message) -> None:
+        if await deny_non_owner(message):
+            return
+        raw = (message.text or "").partition(" ")[2]
+        title, sep, about = raw.partition("|")
+        if not title.strip():
+            await message.answer("Формат: /create_channel Название | Описание")
+            return
+        try:
+            chat_id, actual_title = await personal_telegram.create_channel(title.strip(), about.strip() if sep else "")
+            storage.register_destination(chat_id, actual_title, "channel")
+            await message.answer(
+                f"Канал создан через личный Telegram и добавлен в список разрешённых публикаций.\n"
+                f"Название: {actual_title}\nID: {chat_id}\n"
+                "Канал создан без публичного username; он не становится автоматически доступным всем."
+            )
+        except Exception as exc:
+            logger.exception("Channel creation failed")
+            await message.answer(f"Не удалось создать канал: {type(exc).__name__}: {str(exc)[:500]}")
+
+    @router.message(Command("create_group"))
+    async def create_group(message: Message) -> None:
+        if await deny_non_owner(message):
+            return
+        raw = (message.text or "").partition(" ")[2]
+        title, sep, about = raw.partition("|")
+        if not title.strip():
+            await message.answer("Формат: /create_group Название | Описание")
+            return
+        try:
+            chat_id, actual_title = await personal_telegram.create_group(title.strip(), about.strip() if sep else "")
+            storage.register_destination(chat_id, actual_title, "group")
+            await message.answer(
+                f"Группа создана через личный Telegram и добавлена в список разрешённых публикаций.\n"
+                f"Название: {actual_title}\nID: {chat_id}"
+            )
+        except Exception as exc:
+            logger.exception("Group creation failed")
+            await message.answer(f"Не удалось создать группу: {type(exc).__name__}: {str(exc)[:500]}")
+
+    @router.message(Command("destinations"))
+    async def destinations(message: Message) -> None:
+        if await deny_non_owner(message):
+            return
+        items = storage.list_destinations()
+        if not items:
+            await message.answer("Список пуст. Создай канал: /create_channel Название | Описание")
+            return
+        lines = ["Разрешённые Telegram-площадки:"]
+        lines.extend(f"• {x['kind']} — {x['title']} — ID: {x['chat_id']}" for x in items)
+        await message.answer("\n".join(lines))
+
+    @router.message(Command("publish"))
+    async def publish(message: Message) -> None:
+        if await deny_non_owner(message):
+            return
+        raw = (message.text or "").partition(" ")[2].strip()
+        chat_raw, sep, body = raw.partition(" ")
+        if not sep or not chat_raw.lstrip("-").isdigit() or not body.strip():
+            await message.answer("Формат: /publish CHAT_ID Текст публикации")
+            return
+        chat_id = int(chat_raw)
+        if not storage.destination_allowed(chat_id):
+            await message.answer("Публикация запрещена: площадка не зарегистрирована. Сначала создай её этой системой.")
+            return
+        try:
+            sent = await personal_telegram.publish(chat_id, body)
+            storage.save_event("telegram_publish", "content", True)
+            await message.answer(f"Опубликовано. Telegram message ID: {sent.id}")
+        except Exception as exc:
+            logger.exception("Telegram publish failed")
+            storage.save_event("telegram_publish", "content", False, error_type=type(exc).__name__)
+            await message.answer(f"Не удалось опубликовать: {type(exc).__name__}: {str(exc)[:500]}")
+
     @router.message(Command("memory"))
     async def memory(message: Message) -> None:
         if await deny_non_owner(message):
