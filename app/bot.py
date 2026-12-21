@@ -126,6 +126,7 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
             f"Ошибок: {data['failed']}",
             f"Среднее время Gemini: {data['avg_duration_ms']} мс",
             f"Сохранено сообщений: {data['messages']}",
+            f"Тестов агентов: {data['tests']}",
             "",
             "По агентам:",
         ]
