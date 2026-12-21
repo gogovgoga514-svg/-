@@ -1,4 +1,7 @@
+import asyncio
+
 from google import genai
+from google.genai.errors import APIError
 
 from app.storage import Storage
 
@@ -45,10 +48,21 @@ class Dispatcher:
             f"RECENT CONVERSATION:\n{context or '(нет истории)'}\n\n"
             f"USER MESSAGE:\n{message[:6000]}"
         )
-        response = await self.client.aio.models.generate_content(
-            model=self.model,
-            contents=prompt,
-        )
+        # Gemini can temporarily return 429/5xx during demand spikes.
+        # Retry transient API failures with bounded exponential backoff.
+        retryable_statuses = {429, 500, 502, 503, 504}
+        for attempt in range(3):
+            try:
+                response = await self.client.aio.models.generate_content(
+                    model=self.model,
+                    contents=prompt,
+                )
+                break
+            except APIError as exc:
+                status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+                if status_code not in retryable_statuses or attempt == 2:
+                    raise
+                await asyncio.sleep(2 ** attempt)
         answer = (response.text or "").strip() or "Не удалось получить текстовый ответ."
         self.storage.add_message(user_id, "user", message)
         self.storage.add_message(user_id, "assistant", answer)
