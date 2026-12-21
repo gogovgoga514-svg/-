@@ -7,7 +7,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from google import genai
 
-from app.agents import AgentArchitect, BUILTIN_AGENTS
+from app.agents import AgentArchitect
 from app.config import Settings
 from app.dispatcher import Dispatcher as AgentDispatcher
 from app.storage import Storage
@@ -41,7 +41,8 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
     router = Router()
     client = genai.Client(api_key=settings.gemini_api_key)
     storage = Storage(settings.database_path)
-    storage.seed_agents(BUILTIN_AGENTS)
+    deleted_agents = storage.delete_all_agents_once()
+    logger.info("One-time cleanup removed %s stored agents and their memories", deleted_agents)
     dispatcher = AgentDispatcher(client, settings.gemini_model, storage)
     architect = AgentArchitect(client, settings.gemini_model)
 
