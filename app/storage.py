@@ -56,6 +56,14 @@ class Storage:
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_messages_user_id ON messages(user_id, id)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_events_created_at ON agent_events(created_at)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS telegram_destinations (
+                    chat_id INTEGER PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
 
     def seed_agents(self, agents: list[Any]) -> None:
         with self._connect() as db:
@@ -176,6 +184,28 @@ class Storage:
                 return False
             db.execute("DELETE FROM pending_agents WHERE id=?", (row["id"],))
             return True
+
+    def register_destination(self, chat_id: int, title: str, kind: str) -> None:
+        if kind not in {"channel", "group"}:
+            raise ValueError("Unsupported destination type")
+        with self._connect() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO telegram_destinations(chat_id,title,kind) VALUES(?,?,?)",
+                (chat_id, title[:200], kind),
+            )
+
+    def list_destinations(self) -> list[dict[str, Any]]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT chat_id,title,kind,created_at FROM telegram_destinations ORDER BY created_at DESC"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def destination_allowed(self, chat_id: int) -> bool:
+        with self._connect() as db:
+            return db.execute(
+                "SELECT 1 FROM telegram_destinations WHERE chat_id=?", (chat_id,)
+            ).fetchone() is not None
 
     def add_message(self, user_id: int, role: str, content: str) -> None:
         with self._connect() as db:
