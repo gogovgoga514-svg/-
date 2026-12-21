@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 import qrcode
-from telethon import TelegramClient
+from telethon import TelegramClient, events
 from telethon.utils import get_peer_id
 from telethon.errors import SessionPasswordNeededError
 from aiogram.types import BufferedInputFile
@@ -20,6 +20,9 @@ class PersonalTelegram:
         self.client = None
         self._lock = asyncio.Lock()
         self._login_task = None
+        self._incoming_handler = None
+        self._incoming_callback = None
+        self._reply_times = {}
 
     def _credentials(self):
         api_id = os.getenv("TG_API_ID", "").strip()
@@ -134,6 +137,38 @@ class PersonalTelegram:
             raise RuntimeError("Личный Telegram не авторизован. Сначала выполни /personal_connect.")
         entity = await self.client.get_entity(chat_id)
         return await self.client.send_message(entity, text.strip())
+
+    async def start_incoming_handler(self, callback):
+        """Handle incoming private messages only; never monitor groups or channels."""
+        if self.client is None:
+            self.client = self._new_client()
+        await self.client.connect()
+        if not await self.client.is_user_authorized():
+            raise RuntimeError("Личный Telegram не авторизован.")
+        if self._incoming_handler is not None:
+            self.client.remove_event_handler(self._incoming_handler)
+        self._incoming_callback = callback
+
+        async def handler(event):
+            try:
+                if not event.is_private or not event.message or not event.message.message:
+                    return
+                sender = await event.get_sender()
+                if sender is None or getattr(sender, "bot", False) or getattr(sender, "is_self", False):
+                    return
+                sender_id = int(sender.id)
+                now = asyncio.get_running_loop().time()
+                # Per-person cooldown to prevent loops and accidental rapid replies.
+                if now - self._reply_times.get(sender_id, 0) < 60:
+                    return
+                self._reply_times[sender_id] = now
+                await self._incoming_callback(event, sender)
+            except Exception:
+                logger.exception("Incoming private-message handler failed")
+
+        self._incoming_handler = handler
+        self.client.add_event_handler(handler, events.NewMessage(incoming=True))
+        logger.info("Incoming private-message auto-replies enabled")
 
     async def close(self):
         if self.client is not None and self.client.is_connected():
