@@ -57,6 +57,13 @@ class Storage:
             db.execute("CREATE INDEX IF NOT EXISTS idx_messages_user_id ON messages(user_id, id)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_events_created_at ON agent_events(created_at)")
             db.execute("""
+                CREATE TABLE IF NOT EXISTS agent_memories (
+                    agent_id TEXT PRIMARY KEY,
+                    memory TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS telegram_destinations (
                     chat_id INTEGER PRIMARY KEY,
                     title TEXT NOT NULL,
@@ -206,6 +213,19 @@ class Storage:
             return db.execute(
                 "SELECT 1 FROM telegram_destinations WHERE chat_id=?", (chat_id,)
             ).fetchone() is not None
+
+    def get_agent_memory(self, agent_id: str) -> str:
+        with self._connect() as db:
+            row = db.execute("SELECT memory FROM agent_memories WHERE agent_id=?", (agent_id,)).fetchone()
+        return row["memory"] if row else ""
+
+    def save_agent_memory(self, agent_id: str, memory: str) -> None:
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO agent_memories(agent_id,memory,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) "
+                "ON CONFLICT(agent_id) DO UPDATE SET memory=excluded.memory, updated_at=CURRENT_TIMESTAMP",
+                (agent_id, memory[-12000:]),
+            )
 
     def add_message(self, user_id: int, role: str, content: str) -> None:
         with self._connect() as db:
