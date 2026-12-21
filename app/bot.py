@@ -875,12 +875,25 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
         if await deny_non_owner(message):
             return
         running = autonomy_task is not None and not autonomy_task.done()
+        info = storage.autonomy_summary()
+        latest = info["latest_cycle"]
+        agent_lines = []
+        for agent_id, state in info["agents"].items():
+            mark = "OK" if state["success"] else "ОШИБКА"
+            agent_lines.append(f"• {agent_id}: {mark} ({state['created_at']})")
+        cycle_line = (
+            f"Последний цикл: {'успех' if latest['success'] else 'ошибка'}, "
+            f"{latest['duration_ms'] // 1000} сек., {latest['created_at']}"
+            if latest else "Последний цикл: ещё не записан"
+        )
         await message.answer(
             "Автономный режим: " + ("работает" if running else "остановлен") +
-            "\\nФоновый цикл повторяется постоянно: после каждого завершённого прохода "
-            "следующая итерация начинается по расписанию. Сейчас доступны создание "
-            "собственных площадок и публикации в них. Массовые личные сообщения, "
-            "действия с чужими аккаунтами и финансовые операции отключены."
+            f"\\n\\nЗа 24 часа: событий {info['last_24h_total']}, "
+            f"успешных {info['last_24h_successful']}, ошибок {info['last_24h_failed']}."
+            f"\\n{cycle_line}\\n\\nПоследняя активность агентов:\\n"
+            + ("\\n".join(agent_lines) or "Пока нет записей.")
+            + "\\n\\nСледующий цикл планируется автоматически. Внешние сообщества, "
+            "массовые личные сообщения и финансовые операции остаются закрыты."
         )
 
     dp.startup.register(start_autonomy)
