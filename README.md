@@ -26,6 +26,8 @@ A Telegram bot with a central AI dispatcher and a registry of specialist agents,
 5. Set `TELEGRAM_BOT_TOKEN`, `GEMINI_API_KEY`, and `OWNER_TELEGRAM_ID` in `.env`.
 6. Start the bot: `python main.py`.
 
+The default model is `gemini-3.8-flash`. You can override it with the `GEMINI_MODEL` environment variable if your Gemini API project has access to another supported model.
+
 The owner ID is a numeric Telegram user ID. Only that account can approve or cancel agent drafts.
 
 ## Telegram commands
@@ -52,11 +54,10 @@ The repository includes a Dockerfile for Railway or another Docker-capable host.
 4. In the service's **Variables** tab, add:
    - `TELEGRAM_BOT_TOKEN` — a freshly rotated token from BotFather.
    - `GEMINI_API_KEY` — your Google AI Studio API key.
-   - `OWNER_TELEGRAM_ID` — the owner's numeric Telegram ID.
+   - `OWNER_TELEGRAM_ID` — the owner's numeric Telegram user ID.
+   - `GEMINI_MODEL` — `gemini-3.8-flash` (or omit it to use the default).
    - `DATABASE_PATH` — `/data/agents.sqlite3`.
 5. Add a Railway **Volume** mounted at `/data` so SQLite data survives redeploys.
 6. Deploy and inspect the service logs. A successful process should remain running and show no configuration or API errors.
 
 Do not put secrets in GitHub files, commit history, chat messages, or screenshots. Enter them only in Railway's Variables interface.
-
-Railway's Free plan currently includes $5 of monthly usage and sleeps services after 5–10 minutes without outbound traffic; the bot's long-polling connection normally keeps it active, but the monthly credit can run out. The Hobby plan has a $5 monthly minimum. Check current limits before relying on continuous uptime.
