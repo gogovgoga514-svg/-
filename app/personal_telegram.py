@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 import qrcode
-from telethon import TelegramClient
+from telethon import TelegramClient\nfrom telethon.utils import get_peer_id
 from telethon.errors import SessionPasswordNeededError
 from aiogram.types import BufferedInputFile
 
@@ -104,7 +104,7 @@ class PersonalTelegram:
         channel = next((chat for chat in result.chats if getattr(chat, "broadcast", False)), None)
         if channel is None:
             raise RuntimeError("Telegram не вернул созданный канал.")
-        return int(channel.id), channel.title
+        return int(get_peer_id(channel)), channel.title
 
     async def create_group(self, title: str, about: str = ""):
         if not title.strip() or len(title) > 100 or len(about) > 255:
@@ -121,7 +121,7 @@ class PersonalTelegram:
         group = next((chat for chat in result.chats if getattr(chat, "megagroup", False)), None)
         if group is None:
             raise RuntimeError("Telegram не вернул созданную группу.")
-        return int(group.id), group.title
+        return int(get_peer_id(group)), group.title
 
     async def publish(self, chat_id: int, text: str):
         if not text.strip() or len(text) > 4000:
