@@ -13,6 +13,27 @@ from app.storage import Storage
 
 logger = logging.getLogger(__name__)
 
+# Telegram limits a text message to 4096 characters. Keep a margin for suffixes.
+TELEGRAM_CHUNK_SIZE = 3800
+
+
+def split_telegram_text(text: str, limit: int = TELEGRAM_CHUNK_SIZE) -> list[str]:
+    remaining = text.strip()
+    chunks: list[str] = []
+    while len(remaining) > limit:
+        cut = remaining.rfind("\n", 0, limit + 1)
+        if cut < limit // 2:
+            cut = remaining.rfind(" ", 0, limit + 1)
+        if cut < limit // 2:
+            cut = limit
+        chunk = remaining[:cut].strip()
+        if chunk:
+            chunks.append(chunk)
+        remaining = remaining[cut:].strip()
+    if remaining:
+        chunks.append(remaining)
+    return chunks or ["Не удалось получить текстовый ответ."]
+
 
 def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
     bot = Bot(token=settings.telegram_bot_token)
@@ -156,7 +177,11 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
             answer, agent_id = await dispatcher.answer(
                 message.from_user.id, text, explicit_agent
             )
-            await status.edit_text(f"{answer}\n\n— Агент: {agent_id}")
+            full_answer = f"{answer}\n\n— Агент: {agent_id}"
+            chunks = split_telegram_text(full_answer)
+            await status.edit_text(chunks[0])
+            for chunk in chunks[1:]:
+                await message.answer(chunk)
         except ValueError as exc:
             await status.edit_text(str(exc))
         except Exception:
