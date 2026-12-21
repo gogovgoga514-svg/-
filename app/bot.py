@@ -681,7 +681,9 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
             "engineer": "Проведи технический аудит известных функций проекта по доступному контексту. Найди один конкретный риск или улучшение и предложи проверяемый план. Не утверждай, что запускал тесты.",
             "critic": "Независимо проверь последние планы и результаты коллег. Найди слабые предположения, риски и способ проверить ключевое утверждение."
         }
-        interval_seconds = 30 * 60
+        interval_seconds = 5 * 60
+        report_every_cycles = 6
+        cycle_number = 0
         while True:
             try:
                 enabled = storage.list_agents()
@@ -700,17 +702,29 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
                         agent["agent_id"],
                         "Изучи общую работу команды, найди полезную задачу в своей специализации и предложи конкретный результат."
                     )
+                    private_memory = storage.get_agent_memory(agent["agent_id"])
                     prompt = (
                         f"SYSTEM ROLE:\n{agent['system_prompt']}\n\n"
-                        "Ты работаешь в автономной команде. Учитывай общий журнал ниже, "
-                        "не повторяй уже сделанное, отмечай неопределённость. "
-                        "Не выполняй внешние действия и не заявляй о действиях, которых не совершал. "
-                        "Не запрашивай секреты. Верни короткий, предметный рабочий отчёт: "
-                        "что изучил, что предлагаешь/сделал интеллектуально, следующий шаг и кому нужна передача.\n\n"
-                        f"ЗАДАЧА:\n{task}\n\nОБЩИЙ ЖУРНАЛ КОМАНДЫ:\n{shared_context}"
+                        "Ты автономный специалист со своей инициативой. Сам выбери наиболее полезную "
+                        "следующую задачу в пределах своей специализации, исходя из собственных прошлых "
+                        "результатов, общей работы команды и незакрытых проблем. Не жди указаний владельца. "
+                        "Каждый цикл делай новый конкретный шаг: исследование, план, черновик, аудит, "
+                        "проверку гипотезы или улучшение проекта. Сначала кратко назови выбранную задачу "
+                        "и почему выбрал её, затем выполни доступную интеллектуальную часть. "
+                        "Не повторяй завершённое. Отмечай факты и гипотезы отдельно. "
+                        "Не утверждай, что совершил внешнее действие, если его не совершал. "
+                        "Не отправляй личные сообщения незнакомым людям, не вступай в группы и не "
+                        "публикуй во внешние сообщества без отдельного разрешённого рабочего процесса. "
+                        "Публичные посты — только в собственных зарегистрированных площадках; "
+                        "никаких массовых рассылок, спама, финансовых действий, обещаний или раскрытия секретов. "
+                        "В конце верни краткую заметку для собственной долговременной памяти: "
+                        "выводы, открытые задачи, что уже пробовал и следующий шаг.\n\n"
+                        f"ТВОЯ ПАМЯТЬ:\n{private_memory[-5000:] or '(пока пусто)'}\n\n"
+                        f"СТАРТОВОЕ НАПРАВЛЕНИЕ:\n{task}\n\nОБЩИЙ ЖУРНАЛ КОМАНДЫ:\n{shared_context}"
                     )
-                    result = await dispatcher._generate(prompt)
-                    result = result.strip()[:2600]
+                    result = (await dispatcher._generate(prompt)).strip()[:4200]
+                    storage.save_agent_memory(agent["agent_id"], result)
+
                     storage.add_message(
                         settings.owner_telegram_id, f"agent:{agent['agent_id']}", result
                     )
@@ -744,10 +758,12 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
                     report.append(f"\nПроверка работы {author['name']} агентом {reviewer['name']}:\n{review[:500]}")
                 report_text = "\n".join(report)
                 storage.add_message(settings.owner_telegram_id, "team_cycle", report_text)
-                await bot.send_message(settings.owner_telegram_id, report_text[:3900])
+                cycle_number += 1
+                if cycle_number % report_every_cycles == 0:
+                    await bot.send_message(settings.owner_telegram_id, report_text[:3900])
 
-                # Keep public publishing separate and slower: only reviewed content,
-                # only to an owned/registered channel, never private unsolicited DMs.
+                # Agents keep selecting and advancing their own tasks every five minutes.
+                # Owner receives a digest every six cycles rather than notification spam.
                 await asyncio.sleep(interval_seconds)
             except asyncio.CancelledError:
                 raise
