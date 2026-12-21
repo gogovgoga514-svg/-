@@ -89,6 +89,51 @@ class PersonalTelegram:
                 "Сессию сохранил в постоянном каталоге сервиса."
             )
 
+    async def create_channel(self, title: str, about: str = ""):
+        if not title.strip() or len(title) > 100 or len(about) > 255:
+            raise ValueError("Название: 1–100 символов; описание: до 255 символов.")
+        if self.client is None:
+            self.client = self._new_client()
+        await self.client.connect()
+        if not await self.client.is_user_authorized():
+            raise RuntimeError("Личный Telegram не авторизован. Сначала выполни /personal_connect.")
+        from telethon.tl.functions.channels import CreateChannelRequest
+        result = await self.client(CreateChannelRequest(
+            title=title.strip(), about=about.strip(), broadcast=True, megagroup=False
+        ))
+        channel = next((chat for chat in result.chats if getattr(chat, "broadcast", False)), None)
+        if channel is None:
+            raise RuntimeError("Telegram не вернул созданный канал.")
+        return int(channel.id), channel.title
+
+    async def create_group(self, title: str, about: str = ""):
+        if not title.strip() or len(title) > 100 or len(about) > 255:
+            raise ValueError("Название: 1–100 символов; описание: до 255 символов.")
+        if self.client is None:
+            self.client = self._new_client()
+        await self.client.connect()
+        if not await self.client.is_user_authorized():
+            raise RuntimeError("Личный Telegram не авторизован. Сначала выполни /personal_connect.")
+        from telethon.tl.functions.channels import CreateChannelRequest
+        result = await self.client(CreateChannelRequest(
+            title=title.strip(), about=about.strip(), megagroup=True, broadcast=False
+        ))
+        group = next((chat for chat in result.chats if getattr(chat, "megagroup", False)), None)
+        if group is None:
+            raise RuntimeError("Telegram не вернул созданную группу.")
+        return int(group.id), group.title
+
+    async def publish(self, chat_id: int, text: str):
+        if not text.strip() or len(text) > 4000:
+            raise ValueError("Текст публикации должен содержать 1–4000 символов.")
+        if self.client is None:
+            self.client = self._new_client()
+        await self.client.connect()
+        if not await self.client.is_user_authorized():
+            raise RuntimeError("Личный Telegram не авторизован. Сначала выполни /personal_connect.")
+        entity = await self.client.get_entity(chat_id)
+        return await self.client.send_message(entity, text.strip())
+
     async def close(self):
         if self.client is not None and self.client.is_connected():
             await self.client.disconnect()
