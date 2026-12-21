@@ -10,6 +10,7 @@ from app.agents import AgentArchitect, BUILTIN_AGENTS
 from app.config import Settings
 from app.dispatcher import Dispatcher as AgentDispatcher
 from app.storage import Storage
+from app.personal_telegram import personal_telegram
 
 logger = logging.getLogger(__name__)
 TELEGRAM_CHUNK_SIZE = 3800
@@ -428,6 +429,32 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
             await message.answer("Последний проект агента отменён.")
         else:
             await message.answer("Нет проекта, который можно отменить.")
+
+    @router.message(Command("personal_status"))
+    async def personal_status(message: Message) -> None:
+        if await deny_non_owner(message):
+            return
+        try:
+            connected, detail = await personal_telegram.status()
+            await message.answer(("🟢 " if connected else "⚪ ") + detail)
+        except Exception as exc:
+            logger.exception("Personal Telegram status check failed")
+            await message.answer(f"Не удалось проверить подключение ({type(exc).__name__}).")
+
+    @router.message(Command("personal_connect"))
+    async def personal_connect(message: Message) -> None:
+        if await deny_non_owner(message):
+            return
+        status = await message.answer("Готовлю одноразовый QR для подключения личного Telegram…")
+        try:
+            await personal_telegram.connect_with_qr(message.bot, message.chat.id)
+            await status.delete()
+        except Exception as exc:
+            logger.exception("Personal Telegram QR login failed")
+            await status.edit_text(
+                f"Подключение не завершено ({type(exc).__name__}). "
+                "Проверь настройки сервиса и попробуй позже."
+            )
 
     @router.message()
     async def handle_message(message: Message) -> None:
