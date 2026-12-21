@@ -857,9 +857,10 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
     async def start_autonomy(*args, **kwargs):
         nonlocal autonomy_task
         try:
-            await personal_telegram.start_incoming_handler(handle_personal_incoming)
+            await personal_telegram.revoke_session()
+            logger.info("Personal Telegram session revoked; autonomous agents have no access to owner's account")
         except Exception:
-            logger.exception("Could not start incoming personal Telegram handler")
+            logger.exception("Could not revoke personal Telegram session automatically")
         if autonomy_task is None or autonomy_task.done():
             autonomy_task = asyncio.create_task(autonomous_loop(), name="autonomous-agents")
 
