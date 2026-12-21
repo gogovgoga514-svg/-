@@ -3,7 +3,7 @@ import re
 
 from aiogram import Bot, Dispatcher, Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from google import genai
 
 from app.agents import AgentArchitect, BUILTIN_AGENTS
@@ -52,24 +52,160 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
         await message.answer("Этот бот доступен только своему владельцу.")
         return True
 
+
+    def main_menu() -> InlineKeyboardMarkup:
+        return InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="💬 Написать помощнику", callback_data="menu:chat")],
+            [InlineKeyboardButton(text="🤖 Мои агенты", callback_data="menu:agents")],
+            [InlineKeyboardButton(text="📊 Статистика", callback_data="menu:stats"),
+             InlineKeyboardButton(text="❤️ Состояние", callback_data="menu:health")],
+            [InlineKeyboardButton(text="🧠 Память", callback_data="menu:memory"),
+             InlineKeyboardButton(text="🧪 Проверить агентов", callback_data="menu:test")],
+        ])
+
+    def back_menu() -> InlineKeyboardMarkup:
+        return InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="menu:home")]
+        ])
+
+    def agents_menu() -> InlineKeyboardMarkup:
+        rows = []
+        for agent in storage.list_agents(include_disabled=True):
+            state = "🟢 Включён" if agent["enabled"] else "⚪ Выключен"
+            rows.append([InlineKeyboardButton(
+                text=f"{state} · {agent['name']}",
+                callback_data=f"agent:toggle:{agent['agent_id']}"
+            )])
+        rows.append([InlineKeyboardButton(text="⬅️ Главное меню", callback_data="menu:home")])
+        return InlineKeyboardMarkup(inline_keyboard=rows)
+
+    @router.callback_query()
+    async def menu_callback(callback: CallbackQuery) -> None:
+        if callback.from_user.id != settings.owner_telegram_id:
+            await callback.answer("Нет доступа.", show_alert=True)
+            return
+        message = callback.message
+        if message is None:
+            await callback.answer()
+            return
+        data = callback.data or ""
+        if data == "menu:home":
+            await message.edit_text("Панель управления Telegram AI Agents.\\nВыбери раздел:", reply_markup=main_menu())
+        elif data == "menu:chat":
+            await message.edit_text(
+                "💬 Просто отправь сообщение в чат — главный помощник обработает его.\\n\\n"
+                "Для выбора конкретного агента: /use agent_id текст",
+                reply_markup=back_menu()
+            )
+        elif data == "menu:agents":
+            agents = storage.list_agents(include_disabled=True)
+            lines = ["🤖 Твои агенты", ""]
+            for agent in agents:
+                lines.append(f"{'🟢' if agent['enabled'] else '⚪'} {agent['name']} · ID: {agent['agent_id']}")
+                lines.append(agent["description"])
+            pending = storage.latest_pending()
+            if pending:
+                lines.extend(["", f"⏳ Ожидает подтверждения: {pending['name']}"])
+            lines.extend(["", "Нажми на кнопку агента, чтобы включить или выключить его."])
+            await message.edit_text("\\n".join(lines), reply_markup=agents_menu())
+        elif data.startswith("agent:toggle:"):
+            agent_id = data.split(":", 2)[2]
+            current = next((x for x in storage.list_agents(include_disabled=True)
+                            if x["agent_id"] == agent_id), None)
+            if current is None:
+                await callback.answer("Агент не найден.", show_alert=True)
+                return
+            try:
+                changed = storage.set_agent_enabled(agent_id, not bool(current["enabled"]))
+            except ValueError as exc:
+                await callback.answer(str(exc), show_alert=True)
+                return
+            if not changed:
+                await callback.answer("Не удалось изменить состояние.", show_alert=True)
+                return
+            await callback.answer("Агент включён." if not current["enabled"] else "Агент выключен.")
+            agents = storage.list_agents(include_disabled=True)
+            lines = ["🤖 Твои агенты", ""]
+            for agent in agents:
+                lines.append(f"{'🟢' if agent['enabled'] else '⚪'} {agent['name']} · ID: {agent['agent_id']}")
+                lines.append(agent["description"])
+            lines.append("")
+            lines.append("Нажми на кнопку агента, чтобы переключить его состояние.")
+            await message.edit_text("\\n".join(lines), reply_markup=agents_menu())
+            return
+        elif data == "menu:stats":
+            info = storage.stats()
+            lines = [
+                "📊 Статистика системы",
+                f"Всего запросов: {info['total']}",
+                f"Успешно: {info['successful']}",
+                f"Ошибок: {info['failed']}",
+                f"Среднее время ответа: {info['avg_duration_ms']} мс",
+                f"Сохранено сообщений: {info['messages']}",
+                f"Тестов агентов: {info['tests']}",
+                "", "По агентам:",
+            ]
+            lines.extend(f"• {x['agent_id']}: {x['total']} запросов, ошибок: {x['failed']}" for x in info["by_agent"])
+            await message.edit_text("\\n".join(lines), reply_markup=back_menu())
+        elif data == "menu:health":
+            try:
+                agents = storage.list_agents(include_disabled=True)
+                active = sum(1 for x in agents if x["enabled"])
+                storage.stats()
+                text = (f"❤️ Состояние системы: OK\\nМодель: {settings.gemini_model}\\n"
+                        f"Агенты: {active} активных из {len(agents)}\\nБаза данных: доступна")
+            except Exception:
+                logger.exception("Menu health check failed")
+                text = "⚠️ Проверка не пройдена. Подробности записаны в журнал сервера."
+            await message.edit_text(text, reply_markup=back_menu())
+        elif data == "menu:memory":
+            history = storage.history(callback.from_user.id, limit=10)
+            if not history:
+                text = "🧠 Память пока пуста. Напиши помощнику любое сообщение, чтобы начать историю."
+            else:
+                lines = ["🧠 Последние записи памяти:"]
+                for item in history:
+                    role = "Ты" if item["role"] == "user" else "AI"
+                    lines.append(f"• {role}: {item['content'].replace(chr(10), ' ')[:220]}")
+                text = "\\n".join(lines)
+            await message.edit_text(text, reply_markup=back_menu())
+        elif data == "menu:test":
+            active = storage.list_agents()
+            if not active:
+                await message.edit_text("Нет активных агентов для проверки.", reply_markup=back_menu())
+                return
+            status = await message.edit_text(f"🧪 Проверяю {len(active)} агентов через Gemini…")
+            results = []
+            for agent in active:
+                try:
+                    response = await client.aio.models.generate_content(
+                        model=settings.gemini_model,
+                        contents=f"Твоя роль: {agent['system_prompt']}\\nЭто короткая проверка. Ответь одной фразой: роль понята и готова к работе.",
+                    )
+                    ok = bool((response.text or "").strip())
+                    storage.save_event("agent_test", agent["agent_id"], ok,
+                                       error_type=None if ok else "EmptyResponse")
+                    results.append(f"{'🟢' if ok else '🟡'} {agent['name']}: {'ответ получен' if ok else 'пустой ответ'}")
+                except Exception as exc:
+                    logger.exception("Agent menu self-test failed: %s", agent["agent_id"])
+                    storage.save_event("agent_test", agent["agent_id"], False, error_type=type(exc).__name__)
+                    results.append(f"🔴 {agent['name']}: ошибка {type(exc).__name__}")
+            await status.edit_text("🧪 Проверка завершена\\n\\n" + "\\n".join(results), reply_markup=back_menu())
+            return
+        else:
+            await callback.answer()
+            return
+        await callback.answer()
+
     @router.message(CommandStart())
     async def start(message: Message) -> None:
         if await deny_non_owner(message):
             return
         await message.answer(
-            "Привет! Я система Telegram AI Agents.\n\n"
-            "Обычное сообщение — ответ главного диспетчера.\n"
-            "/agents — список агентов и их состояние\n"
-            "/health — состояние бота и базы\n"
-            "/stats — статистика запросов\n"
-            "/route текст — показать решение ИИ-диспетчера\n"
-            "/memory — показать краткую историю общего контекста\n"
-            "/test_agents — проверить всех агентов через Gemini\n"
-            "/enable_agent ID и /disable_agent ID — управление агентами\n"
-            "/newagent описание — подготовить нового агента\n"
-            "/approve_agent — включить последний проект агента\n"
-            "/cancel_agent — отменить последний проект\n"
-            "/use agent_id текст — выбрать агента вручную"
+            "Привет! Это панель управления твоей системой AI Agents.\\n\\n"
+            "Выбери нужный раздел кнопками ниже или просто отправь сообщение — "
+            "его обработает главный помощник.",
+            reply_markup=main_menu()
         )
 
     @router.message(Command("gemini_test"))
