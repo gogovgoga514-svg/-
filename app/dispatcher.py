@@ -1,6 +1,8 @@
 import asyncio
 import json
 import time
+import os
+import httpx
 
 from google import genai
 from google.genai.errors import APIError
@@ -110,8 +112,10 @@ class Dispatcher:
         return await self.route(message, explicit_agent)
 
     async def _generate(self, prompt: str) -> str:
+        """Use Gemini first, then optional OpenAI-compatible fallback providers."""
+        errors = []
         retryable_statuses = {429, 500, 502, 503, 504}
-        for attempt in range(3):
+        for attempt in range(2):
             try:
                 response = await self.client.aio.models.generate_content(
                     model=self.model, contents=prompt
@@ -120,12 +124,49 @@ class Dispatcher:
                 if not answer:
                     raise ValueError("Gemini вернул пустой ответ.")
                 return answer
-            except APIError as exc:
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                errors.append(f"Gemini/{type(exc).__name__}")
                 status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
-                if status_code not in retryable_statuses or attempt == 2:
-                    raise
-                await asyncio.sleep(2 ** attempt)
-        raise RuntimeError("Gemini retries exhausted")
+                if attempt == 0 and (status_code in retryable_statuses or status_code is None):
+                    await asyncio.sleep(1)
+                else:
+                    break
+
+        providers = [
+            ("OpenAI", os.getenv("OPENAI_API_KEY", "").strip(),
+             os.getenv("OPENAI_MODEL", "gpt-4.1-mini").strip(), "https://api.openai.com/v1"),
+            ("DeepSeek", os.getenv("DEEPSEEK_API_KEY", "").strip(),
+             os.getenv("DEEPSEEK_MODEL", "deepseek-chat").strip(), "https://api.deepseek.com/v1"),
+            ("Qwen", os.getenv("QWEN_API_KEY", "").strip(),
+             os.getenv("QWEN_MODEL", "qwen-plus").strip(),
+             os.getenv("QWEN_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1").strip()),
+        ]
+        for name, api_key, model, base_url in providers:
+            if not api_key:
+                continue
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(45.0, connect=10.0)) as client:
+                    response = await client.post(
+                        f"{base_url.rstrip('/')}/chat/completions",
+                        headers={"Authorization": f"Bearer {api_key}",
+                                 "Content-Type": "application/json"},
+                        json={"model": model,
+                              "messages": [{"role": "user", "content": prompt}],
+                              "temperature": 0.4},
+                    )
+                    response.raise_for_status()
+                    payload = response.json()
+                    answer = str(payload["choices"][0]["message"]["content"] or "").strip()
+                    if answer:
+                        return answer
+                    raise ValueError("Пустой ответ")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                errors.append(f"{name}/{type(exc).__name__}")
+        raise RuntimeError("Все настроенные AI-провайдеры недоступны: " + ", ".join(errors))
 
     async def answer(
         self, user_id: int, message: str, explicit_agent: str | None = None
