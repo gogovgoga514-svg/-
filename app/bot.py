@@ -151,9 +151,9 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
             collaborators = decision["collaborators"]
             extra = ", ".join(item["agent_id"] for item in collaborators) or "нет"
             await message.answer(
-                f"Основной агент: {primary}\\n"
-                f"Агенты-помощники: {extra}\\n"
-                f"Сложность: {decision['complexity']}\\n"
+                f"Основной агент: {primary}\n"
+                f"Агенты-помощники: {extra}\n"
+                f"Сложность: {decision['complexity']}\n"
                 f"Причина: {decision['reason']}"
             )
         except ValueError as exc:
@@ -172,9 +172,9 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
         lines = ["Последние записи общей памяти (видны всем агентам):"]
         for item in history:
             role = "Ты" if item["role"] == "user" else "AI"
-            excerpt = item["content"].replace("\\n", " ")[:220]
+            excerpt = item["content"].replace("\n", " ")[:220]
             lines.append(f"• {role}: {excerpt}")
-        await message.answer("\\n".join(lines))
+        await message.answer("\n".join(lines))
 
     @router.message(Command("agents"))
     async def agents(message: Message) -> None:
