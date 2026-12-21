@@ -170,6 +170,29 @@ class PersonalTelegram:
         self.client.add_event_handler(handler, events.NewMessage(incoming=True))
         logger.info("Incoming private-message auto-replies enabled")
 
+    async def revoke_session(self):
+        """Remove this service's Telegram authorization and local session."""
+        async with self._lock:
+            if self.client is None:
+                self.client = self._new_client()
+            await self.client.connect()
+            try:
+                if await self.client.is_user_authorized():
+                    await self.client.log_out()
+                else:
+                    await self.client.disconnect()
+            finally:
+                self._incoming_handler = None
+                self._incoming_callback = None
+                self.client = None
+            session_dir = Path(os.getenv("DATABASE_PATH", "/data/agents.sqlite3")).parent
+            for suffix in ("", "-journal", "-wal", "-shm"):
+                path = Path(str(session_dir / "personal_telegram") + suffix)
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    logger.exception("Could not remove local Telegram session file")
+
     async def close(self):
         if self.client is not None and self.client.is_connected():
             await self.client.disconnect()
