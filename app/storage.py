@@ -104,7 +104,11 @@ class Storage:
                        SUM(CASE WHEN success=0 THEN 1 ELSE 0 END) AS failed,
                        AVG(duration_ms) AS avg_duration_ms
                 FROM agent_events
+                WHERE event_type='message'
             """).fetchone()
+            tests = db.execute(
+                "SELECT COUNT(*) AS total FROM agent_events WHERE event_type='agent_test'"
+            ).fetchone()["total"]
             by_agent = db.execute("""
                 SELECT agent_id, COUNT(*) AS total,
                        SUM(CASE WHEN success=1 THEN 1 ELSE 0 END) AS successful,
@@ -120,6 +124,7 @@ class Storage:
             "failed": totals["failed"] or 0,
             "avg_duration_ms": round(totals["avg_duration_ms"] or 0),
             "messages": messages,
+            "tests": tests,
             "by_agent": [dict(row) for row in by_agent],
         }
 
