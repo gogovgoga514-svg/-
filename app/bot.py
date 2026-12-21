@@ -90,10 +90,10 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
             return
         data = callback.data or ""
         if data == "menu:home":
-            await message.edit_text("Панель управления Telegram AI Agents.\\nВыбери раздел:", reply_markup=main_menu())
+            await message.edit_text("Панель управления Telegram AI Agents.\nВыбери раздел:", reply_markup=main_menu())
         elif data == "menu:chat":
             await message.edit_text(
-                "💬 Просто отправь сообщение в чат — главный помощник обработает его.\\n\\n"
+                "💬 Просто отправь сообщение в чат — главный помощник обработает его.\n\n"
                 "Для выбора конкретного агента: /use agent_id текст",
                 reply_markup=back_menu()
             )
@@ -107,7 +107,7 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
             if pending:
                 lines.extend(["", f"⏳ Ожидает подтверждения: {pending['name']}"])
             lines.extend(["", "Нажми на кнопку агента, чтобы включить или выключить его."])
-            await message.edit_text("\\n".join(lines), reply_markup=agents_menu())
+            await message.edit_text("\n".join(lines), reply_markup=agents_menu())
         elif data.startswith("agent:toggle:"):
             agent_id = data.split(":", 2)[2]
             current = next((x for x in storage.list_agents(include_disabled=True)
@@ -131,7 +131,7 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
                 lines.append(agent["description"])
             lines.append("")
             lines.append("Нажми на кнопку агента, чтобы переключить его состояние.")
-            await message.edit_text("\\n".join(lines), reply_markup=agents_menu())
+            await message.edit_text("\n".join(lines), reply_markup=agents_menu())
             return
         elif data == "menu:stats":
             info = storage.stats()
@@ -146,14 +146,14 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
                 "", "По агентам:",
             ]
             lines.extend(f"• {x['agent_id']}: {x['total']} запросов, ошибок: {x['failed']}" for x in info["by_agent"])
-            await message.edit_text("\\n".join(lines), reply_markup=back_menu())
+            await message.edit_text("\n".join(lines), reply_markup=back_menu())
         elif data == "menu:health":
             try:
                 agents = storage.list_agents(include_disabled=True)
                 active = sum(1 for x in agents if x["enabled"])
                 storage.stats()
-                text = (f"❤️ Состояние системы: OK\\nМодель: {settings.gemini_model}\\n"
-                        f"Агенты: {active} активных из {len(agents)}\\nБаза данных: доступна")
+                text = (f"❤️ Состояние системы: OK\nМодель: {settings.gemini_model}\n"
+                        f"Агенты: {active} активных из {len(agents)}\nБаза данных: доступна")
             except Exception:
                 logger.exception("Menu health check failed")
                 text = "⚠️ Проверка не пройдена. Подробности записаны в журнал сервера."
@@ -167,7 +167,7 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
                 for item in history:
                     role = "Ты" if item["role"] == "user" else "AI"
                     lines.append(f"• {role}: {item['content'].replace(chr(10), ' ')[:220]}")
-                text = "\\n".join(lines)
+                text = "\n".join(lines)
             await message.edit_text(text, reply_markup=back_menu())
         elif data == "menu:test":
             active = storage.list_agents()
@@ -180,7 +180,7 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
                 try:
                     response = await client.aio.models.generate_content(
                         model=settings.gemini_model,
-                        contents=f"Твоя роль: {agent['system_prompt']}\\nЭто короткая проверка. Ответь одной фразой: роль понята и готова к работе.",
+                        contents=f"Твоя роль: {agent['system_prompt']}\nЭто короткая проверка. Ответь одной фразой: роль понята и готова к работе.",
                     )
                     ok = bool((response.text or "").strip())
                     storage.save_event("agent_test", agent["agent_id"], ok,
@@ -190,7 +190,7 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
                     logger.exception("Agent menu self-test failed: %s", agent["agent_id"])
                     storage.save_event("agent_test", agent["agent_id"], False, error_type=type(exc).__name__)
                     results.append(f"🔴 {agent['name']}: ошибка {type(exc).__name__}")
-            await status.edit_text("🧪 Проверка завершена\\n\\n" + "\\n".join(results), reply_markup=back_menu())
+            await status.edit_text("🧪 Проверка завершена\n\n" + "\n".join(results), reply_markup=back_menu())
             return
         else:
             await callback.answer()
@@ -202,7 +202,7 @@ def build_bot(settings: Settings) -> tuple[Bot, Dispatcher]:
         if await deny_non_owner(message):
             return
         await message.answer(
-            "Привет! Это панель управления твоей системой AI Agents.\\n\\n"
+            "Привет! Это панель управления твоей системой AI Agents.\n\n"
             "Выбери нужный раздел кнопками ниже или просто отправь сообщение — "
             "его обработает главный помощник.",
             reply_markup=main_menu()
