@@ -19,10 +19,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Extract Android project
-        run: |
-          mkdir -p /tmp/temny-kurier
-          unzip temny-kurier-android/source.zip -d /tmp/temny-kurier
+      - name: Install Android SDK packages
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
       - name: Build debug APK
         run: gradle -p /tmp/temny-kurier assembleDebug
       - uses: actions/upload-artifact@v4
