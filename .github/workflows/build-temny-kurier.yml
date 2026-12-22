@@ -1,0 +1,33 @@
+name: Build Temny Kurier APK
+on:
+  push:
+    paths:
+      - 'temny-kurier-android/source.zip'
+      - '.github/workflows/build-temny-kurier.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Extract Android project
+        run: |
+          mkdir -p /tmp/temny-kurier
+          unzip temny-kurier-android/source.zip -d /tmp/temny-kurier
+      - name: Build debug APK
+        run: gradle -p /tmp/temny-kurier assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TemnyKurier-debug-apk
+          path: /tmp/temny-kurier/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
